@@ -1,0 +1,1 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android"><shortcut android:shortcutId="quick" android:shortcutShortLabel="@string/quick" android:icon="@drawable/ic_app"><intent android:action="dev.snaptally.QUICK" android:targetPackage="dev.snaptally" android:targetClass="dev.snaptally.MainActivity"/></shortcut></shortcuts>

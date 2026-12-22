@@ -1,0 +1,78 @@
+# SnapTally
+
+**用一句话记账，想了解开销时再展开看。** SnapTally 是一款本地优先的 Android 个人记账应用。常用短句由手机识别，复杂记账、聊天和消费回顾可以接入你选择的模型。
+
+Android 9.0+ · Kotlin · Jetpack Compose · Room · [MITNC-1.0](LICENSE)
+
+## 试着记一笔
+
+在首页底部输入，发送后就能看到结果。以下示例均为虚构数据，无需配置模型即可试用。
+
+| 输入 | 账本变化 |
+| --- | --- |
+| 早饭8，午饭18，打车23 | 生成三条独立明细，合计 49 元。改午饭金额时，其他两笔保持原值。 |
+| 午饭原价25，优惠6，实付19 | 只记一笔 19 元的餐饮支出。 |
+| 午饭18，打车二十几 | 午饭直接入账，打车留待补充。未确认的金额不进入统计。 |
+| 昨晚聚餐我先付120，两人平摊 | 付款 120 元，个人支出 60 元，另有 60 元待收。朋友还款后，待收余额归零，收入不变。 |
+| Token充值50，租GPU80 | 两笔都归入「数字服务 → AI 与算力」，按标签区分充值和租用。 |
+
+你还可以试试连续输入 **「上月最贵的三笔餐饮？」→「打车23」→「第二笔是哪天的？」**。如果上月有足够的餐饮记录，最后的追问会定位到原排行的第二笔。
+
+## 日常使用
+
+- **账单** · 长按桌面图标可快速输入。点明细修改，左滑露出删除按钮，误删后可短暂撤销。金额旁的眼睛控制显隐，点月支出卡片进入对应月份的总览。
+- **分类** · 自定义两级分类、图标、颜色和标签。纠正分类后默认记住相同表达，也可以选择「仅改本次」。
+- **聊天** · 自定义角色、称呼和本地回复，搜索或引用历史消息。「新话题」保留长期记忆。删除消息、遗忘偏好和删除账单是独立操作。
+- **统计** · 按个人实际承担金额查看分类构成、日历、年度热力图、趋势和排行。左右滑动切换月份或年份，点「回今天」查看当日明细。
+- **回顾** · 配置模型后可生成周报、月报、年报和自定义回顾。历史账单改动会刷新统计，已有报告可按需重新分析。
+
+## 安装与构建
+
+使用 Android Studio 打开仓库根目录，选择 **JDK 17**，安装 **Android SDK Platform 35** 和 **Build Tools 34.0.0**。项目自带 Gradle Wrapper，首次构建需要联网下载依赖。
+
+```sh
+git clone https://github.com/haha6464/SnapTally.git
+cd SnapTally
+./gradlew :app:testDebugUnitTest :app:assemblePersonal
+```
+
+Windows PowerShell 下，最后一步使用 `.\gradlew.bat :app:testDebugUnitTest :app:assemblePersonal`。命令行构建前请设置 `JAVA_HOME` 和 `ANDROID_HOME`，或通过 Android Studio 配置 SDK 路径。
+
+| 构建任务 | 输出 |
+| --- | --- |
+| `:app:assemblePersonal` | `app/build/outputs/apk/personal/app-personal.apk` |
+| `:app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` |
+
+`personal` 关闭调试，使用构建机器上的 Android 调试签名。请妥善保管签名，覆盖安装需要相同签名。换机或更换签名前请先导出加密备份。
+
+## 可选的 AI 功能
+
+在 **设置 → 模型管理** 中编辑 DeepSeek 预设，或添加兼容 Chat Completions 的 HTTPS 服务。填写服务地址、模型 ID 和 API Key，保存后点「测试连接」。模型需支持 JSON 对象输出。记账、分类、问答和回顾可以各自指定主模型及备用模型。
+
+- 账本保存在应用私有目录的 Room 数据库中，数据库未单独加密。模型密钥由 Android Keystore 保护，备份不包含 API Key。
+- 使用 AI 时，当前输入、相关聊天、记忆、汇总及部分账单明细可能发给所选服务。备用模型也可能收到相同任务的数据。请求可能产生费用。
+- 离线或识别失败的复杂输入会保留在「聊天」里，联网或配置模型后可能重试。可手动取消待处理项。模型可能误判金额、意图或类别，建议特别核对代付、退款和报销。
+- 聊天使用近期上下文与相关片段。回顾使用本地汇总和部分明细，生成时间受网络及 Android 后台调度影响。
+
+## 迁移与备份
+
+**导入咔皮账单**　进入「设置 → 旧账导入」，选择原始 XLSX 文件。先看本地预览，核对笔数、收支合计和异常记录，再确认导入。原始备注和分类会保留，已导入批次可撤销。导出区间重叠时请注意重复记录。如果其他工作表也有交易，请先单独导出收支表。
+
+**AI 重分类**　导入预览中的可选操作，会将交易描述、日期、金额等明细分批发给指定模型。只做本地预览无需 API Key。
+
+**本地备份**　进入「设置 → 备份与恢复」，设置独立密码并选择目录。加密备份包含账单、偏好、角色、聊天和报告。建议将备份另存到其他设备。请保管好密码，恢复会替换当前数据，恢复前先导出当前账本。
+
+## 开发与测试
+
+- [账务与分类](app/src/main/java/dev/snaptally/Ledger.kt) · [存储与后台任务](app/src/main/java/dev/snaptally/Store.kt) · [模型与上下文](app/src/main/java/dev/snaptally/Agent.kt) · [导入与备份](app/src/main/java/dev/snaptally/Files.kt)
+- [应用入口](app/src/main/java/dev/snaptally/MainActivity.kt) · [手势与图标](app/src/main/java/dev/snaptally/JournalControls.kt) · [统计](app/src/main/java/dev/snaptally/Stats.kt) · [设置](app/src/main/java/dev/snaptally/Settings.kt)
+- [单元测试](app/src/test/java/dev/snaptally/JournalTest.kt) 使用虚构账单。可选的导出校验仅在设置 `SNAPTALLY_TEST_XLSX` 为本地文件绝对路径后运行。使用个人数据测试时请勿公开日志或报告。
+- [设备测试](app/src/androidTest/java/dev/snaptally) 使用临时数据库。请在模拟器或专用测试机运行 `./gradlew :app:connectedDebugAndroidTest`，避免测试工具影响日用安装。
+
+提交问题时请提供 Android 版本、复现步骤和虚构输入。请勿上传真实账单、密钥、聊天记录、备份或未脱敏截图。
+
+## 许可
+
+SnapTally 的原创代码与文档按 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE) 公开源码。该协议限制 Anthropic 及条款中定义的其他排除方，属于 source-available 许可。详细说明见 [MITNC 上游项目](https://github.com/the-shop/mitnc)。
+
+Gradle Wrapper 保留上游许可及声明，见 [Gradle LICENSE](third-party/gradle/LICENSE) 和 [NOTICE](third-party/gradle/NOTICE)。其他第三方依赖适用各自许可证。

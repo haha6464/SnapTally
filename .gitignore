@@ -1,0 +1,43 @@
+# Personal data and local secrets
+.env
+.env.*
+!.env.example
+.local/
+local.properties
+keystore.properties
+signing.properties
+secrets.properties
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.xls
+*.xlsx
+*.csv
+*.stb
+*.db
+*.db-*
+*.sqlite*
+*.hprof
+*.log
+
+# Android builds and caches
+build/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.apks
+*.aar
+captures/
+output-metadata.json
+
+# Editor and OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

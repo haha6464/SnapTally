@@ -1,0 +1,348 @@
+package dev.snaptally
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.room.Room
+import androidx.work.*
+import java.security.KeyStore
+import java.time.*
+import java.util.concurrent.TimeUnit
+import javax.crypto.*
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class App : Application() {
+    lateinit var store: Store
+
+    override fun onCreate() {
+        super.onCreate()
+        store = Store(this)
+        WorkManager.getInstance(this)
+            .enqueueUniquePeriodicWork(
+                "journal",
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<Maintenance>(8, TimeUnit.HOURS).build(),
+            )
+    }
+}
+
+class Maintenance(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val s = (applicationContext as App).store
+        s.ready.await()
+        if (s.data.value == null) return Result.failure()
+        s.maintain()
+        return Result.success()
+    }
+}
+
+class Retry(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val s = (applicationContext as App).store
+        s.ready.await()
+        if (s.data.value == null) return Result.failure()
+        s.drain()
+        return if (s.book.jobs.isNotEmpty() && runAttemptCount < 3) Result.retry()
+        else Result.success()
+    }
+}
+
+class Store(val ctx: Context, private val databaseName: String = "journal.db") {
+    val data = MutableStateFlow<Book?>(null)
+    val book
+        get() = data.value!!
+
+    val error = MutableStateFlow("")
+    val busy = MutableStateFlow("")
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private val queue = Mutex()
+    private val maintenance = Mutex()
+    private val db = Room.databaseBuilder(ctx, JournalDb::class.java, databaseName).build()
+    private val vault =
+        ctx.getSharedPreferences(if (databaseName == "journal.db") "keys" else databaseName, 0)
+
+    fun close() {
+        scope.cancel()
+        db.close()
+    }
+
+    private fun item(k: String, value: Any) =
+        JournalDb.Item().apply {
+            key = k
+            json = gson.toJson(value)
+        }
+
+    val ready =
+        scope.async {
+            try {
+                val entries = db.items().all()
+                val settings =
+                    entries
+                        .find { it.key == "book" }
+                        ?.let { gson.fromJson(it.json, Book::class.java) } ?: Book()
+                val list =
+                    entries
+                        .filter { it.key.startsWith("b:") }
+                        .map { gson.fromJson(it.json, Bill::class.java) }
+                data.value = settings.copy(bills = list.sortedByDescending { it.date + it.time })
+            } catch (e: Exception) {
+                error.value = "账本读取失败，请保留应用数据"
+            }
+        }
+
+    suspend fun change(f: (Book) -> Book) =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val prev = book
+                val next = f(prev)
+                if (next !== prev) {
+                    val items = mutableListOf(item("book", next.copy(bills = emptyList())))
+                    val old = prev.bills.associateBy { it.id }.toMutableMap()
+                    next.bills.forEach {
+                        if (old.remove(it.id) != it) items += item("b:" + it.id, it)
+                    }
+                    db.runInTransaction {
+                        db.items().put(items)
+                        old.keys.chunked(400).forEach {
+                            db.items().remove(it.map { id -> "b:" + id })
+                        }
+                    }
+                    data.value = next
+                }
+            }
+        }
+
+    fun runTask(block: suspend () -> Unit) =
+        scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                error.value =
+                    if (e is IllegalArgumentException || e is IllegalStateException)
+                        e.message.orEmpty().take(110)
+                    else "操作未完成，请检查文件或网络"
+            }
+        }
+
+    fun edit(f: (Book) -> Book) = runTask { change(f) }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return store.getKey("snap", null) as? SecretKey
+            ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+                init(
+                    KeyGenParameterSpec.Builder(
+                            "snap",
+                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                        )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build()
+                )
+                generateKey()
+            }
+    }
+
+    @Synchronized
+    fun secret(id: String, value: String? = null): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        if (value != null) {
+            c.init(Cipher.ENCRYPT_MODE, key())
+            check(
+                vault
+                    .edit()
+                    .putString(
+                        id,
+                        Base64.encodeToString(c.iv + c.doFinal(value.toByteArray()), Base64.NO_WRAP),
+                    )
+                    .commit()
+            )
+            return value
+        }
+        val s = vault.getString(id, null) ?: return ""
+        val b = Base64.decode(s, Base64.NO_WRAP)
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12))
+        return String(c.doFinal(b, 12, b.size - 12), Charsets.UTF_8)
+    }
+
+    fun configured(m: Model) = vault.contains(m.id)
+
+    suspend fun restore(next: Book) {
+        queue.withLock {
+            val remap = next.models.associate { it.id to uid() }
+            change {
+                next.copy(
+                    models = next.models.map { it.copy(id = remap.getValue(it.id)) },
+                    routes = next.routes.mapValues { remap[it.value].orEmpty() },
+                )
+            }
+            vault.edit().clear().commit()
+        }
+    }
+
+    suspend fun backup(dir: String, pw: String) {
+        val snapshot = book
+        val raw = pack(snapshot, pw)
+        val u = Uri.parse(dir)
+        val root =
+            DocumentsContract.buildDocumentUriUsingTree(u, DocumentsContract.getTreeDocumentId(u))
+        val uri =
+            DocumentsContract.createDocument(
+                ctx.contentResolver,
+                root,
+                "application/octet-stream",
+                "SnapTally-" + LocalDateTime.now().toString().take(19).replace(':', '-') + ".stb",
+            ) ?: error("无法写入目录")
+        ctx.contentResolver.openOutputStream(uri)?.use { it.write(raw) } ?: error("写入失败")
+        change { it.copy(backed = LocalDate.now().toString()) }
+    }
+
+    suspend fun maintain() =
+        maintenance.withLock {
+            val now = LocalDate.now()
+            if (book.backupDir.isNotEmpty() && book.backed != now.toString()) {
+                runCatching { backup(book.backupDir, secret("backup")) }
+                    .onFailure { error.value = "自动备份失败，请检查目录权限" }
+            }
+            if (book.models.none { configured(it) }) return@withLock
+            drain()
+            for ((start, kind) in
+                listOf(
+                    now.minusWeeks(1).with(DayOfWeek.MONDAY) to "周报",
+                    now.minusMonths(1).withDayOfMonth(1) to "月报",
+                    now.minusYears(1).withDayOfYear(1) to "年报",
+                )) {
+                val end =
+                    when (kind) {
+                        "周报" -> start.plusWeeks(1)
+                        "月报" -> start.plusMonths(1)
+                        else -> start.plusYears(1)
+                    }.minusDays(1)
+                if (
+                    book.reports.none { it.from == start.toString() && it.to == end.toString() } &&
+                        book.bills.any { it.date in start.toString()..end.toString() }
+                )
+                    runCatching { report(start, end, kind) }.onFailure { error.value = "自动回顾待重试" }
+            }
+        }
+
+    fun send(input: String, quote: String = "") = runTask {
+        val raw = input.trim()
+        if (raw.isBlank()) return@runTask
+        val now = LocalDateTime.now()
+        val job = Job(raw, now.toString(), topic = book.topic)
+        // A trailing query can refer to the transaction entered in the same message.
+        val parts = raw.split(Regex("[，,；;。]"))
+        val question = parts.last().trim()
+        val mixed = quote.isEmpty() && parts.size > 1 && answerLocal(book, question) != null
+        val local =
+            if (quote.isEmpty())
+                local(book, if (mixed) parts.dropLast(1).joinToString("，") else raw, now)
+            else null
+        if (local != null) {
+            change { b ->
+                val updated =
+                    local
+                        .fold(b) { acc, line ->
+                            if (line.amount == 0L)
+                                acc.updateBills(listOf(line) + acc.bills, listOf(line))
+                            else acc.save(line)
+                        }
+                        .copy(
+                            chat = b.chat + local.map { Msg(ids = listOf(it.id), topic = b.topic) }
+                        )
+                if (mixed)
+                    updated.copy(
+                        chat =
+                            updated.chat +
+                                Msg(question, true, topic = b.topic) +
+                                listOfNotNull(answerLocal(updated, question))
+                    )
+                else updated
+            }
+            return@runTask
+        }
+        if (raw.startsWith("记住") || raw.startsWith("忘掉") || raw.startsWith("忘记")) {
+            val m = raw.drop(2).trim(' ', '：', '，', ':')
+            require(m.isNotEmpty()) { "请说明要记住或遗忘的内容" }
+            val add = raw.startsWith("记住")
+            change { b ->
+                val matches = b.memories.filter { it.contains(m) || m.contains(it) }
+                b.copy(
+                    memories =
+                        if (add) (b.memories + m).distinct() else b.memories - matches.toSet(),
+                    forgotten =
+                        if (add) b.forgotten - m.memoryId()
+                        else (b.forgotten + (matches + m).map { it.memoryId() }).distinct(),
+                    chat = b.chat + Msg(if (add) "记住啦。" else "已移除匹配的记忆。", topic = b.topic),
+                )
+            }
+            return@runTask
+        }
+        val q = answerLocal(book, raw)
+        if (q != null && quote.isBlank()) {
+            change { it.copy(chat = it.chat + Msg(raw, true, topic = it.topic) + q) }
+            return@runTask
+        }
+        change {
+            it.copy(
+                jobs =
+                    it.jobs +
+                        job.copy(
+                            text = if (quote.isBlank()) raw else "引用「" + quote + "」\n追问：" + raw
+                        )
+            )
+        }
+        WorkManager.getInstance(ctx)
+            .enqueueUniqueWork(
+                "network",
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<Retry>()
+                    .setInitialDelay(60, TimeUnit.SECONDS)
+                    .setConstraints(
+                        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                    )
+                    .build(),
+            )
+        drain()
+    }
+
+    suspend fun drain() =
+        queue.withLock {
+            for (j in book.jobs) {
+                if (book.jobs.none { it.id == j.id }) continue
+                busy.value = j.id
+                try {
+                    val result = resolve(j)
+                    change { b ->
+                        if (b.jobs.none { it.id == j.id }) b
+                        else result(b).copy(jobs = b.jobs.filterNot { it.id == j.id })
+                    }
+                } catch (e: Exception) {
+                    val msg =
+                        if (e is IllegalStateException || e is IllegalArgumentException)
+                            e.message?.take(75)
+                        else null
+                    change { b ->
+                        b.copy(
+                            jobs =
+                                b.jobs.map {
+                                    if (it.id == j.id) j.copy(error = msg ?: "网络或识别异常，待重试") else it
+                                }
+                        )
+                    }
+                } finally {
+                    busy.value = ""
+                }
+            }
+        }
+}

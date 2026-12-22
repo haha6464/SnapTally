@@ -143,8 +143,8 @@ class JournalTest {
 
     @Test
     fun localExport() {
-        val path = System.getenv("SNAPTALLY_TEST_XLSX")
-        org.junit.Assume.assumeTrue("Optional personal export", !path.isNullOrBlank())
+        val path = System.getenv("SNAPTALLY_TEST_XLSX").orEmpty()
+        org.junit.Assume.assumeTrue("Optional personal export", path.isNotBlank())
         val file = File(path)
         val data = file.readBytes()
         val bills = importSheet(data, book)

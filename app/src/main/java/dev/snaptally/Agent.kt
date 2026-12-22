@@ -10,7 +10,35 @@ fun String.memoryId() = norm(this).toByteArray().hashId()
 
 fun Book.model(task: String, other: Boolean = false): Model? {
     val id = routes[task + if (other) "备用" else ""]
-    return if (!other && id.isNullOrBlank()) models.firstOrNull() else models.find { it.id == id }
+    // Missing means first use. An explicitly empty primary requires a new choice.
+    return if (!other && id == null) models.firstOrNull() else models.find { it.id == id }
+}
+
+fun Book.routeModel(task: String, other: Boolean, id: String): Book {
+    require(id.isEmpty() || models.any { it.id == id }) { "模型已变更，请重新选择" }
+    val key = task + if (other) "备用" else ""
+    val primary = if (other) model(task)?.id else id
+    val backup = if (other) id else model(task, true)?.id
+    val updated = routes + (key to id)
+    return copy(
+        routes =
+            if (primary.isNullOrBlank() || backup == primary) updated - (task + "备用") else updated
+    )
+}
+
+fun Book.withoutModel(id: String): Book {
+    if (models.none { it.id == id }) return this
+    val remaining = models.filterNot { it.id == id }
+    if (remaining.isEmpty()) return copy(models = emptyList(), routes = emptyMap())
+    val next = routes.filterValues { it != id }.toMutableMap()
+    for (task in tasks) {
+        if (model(task)?.id == id) {
+            // Never send data to an unrelated service just because it is first in the list.
+            next[task] = model(task, true)?.id?.takeUnless { it == id }.orEmpty()
+            next.remove(task + "备用")
+        }
+    }
+    return copy(models = remaining, routes = next)
 }
 
 suspend fun Store.ask(

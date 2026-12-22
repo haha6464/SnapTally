@@ -177,6 +177,18 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
 
     fun configured(m: Model) = vault.contains(m.id)
 
+    fun forgetModelKey(id: String) {
+        check(vault.edit().remove(id).commit()) { "密钥清理失败，请重试" }
+    }
+
+    suspend fun removeModel(id: String) {
+        change { current ->
+            if (current.models.none { it.id == id }) return@change current
+            forgetModelKey(id)
+            current.withoutModel(id)
+        }
+    }
+
     suspend fun restore(next: Book) {
         queue.withLock {
             val remap = next.models.associate { it.id to uid() }

@@ -14,6 +14,41 @@ class ReleaseTest {
         JSONObject("""{"name":"宠物照护","fit":0.08,"value":0.96,"reason":"现有购物分类没有宠物照护"}""")
 
     @Test
+    fun removingModelsPreservesOnlyChosenRoutes() {
+        val first = book.models.first()
+        val second = Model(name = "本地测试")
+        val third = Model(name = "测试三")
+        val state =
+            book
+                .copy(models = listOf(first, second, third), bills = listOf(row))
+                .routeModel("记账", true, third.id)
+                .routeModel("分类", false, second.id)
+                .routeModel("分类", true, first.id)
+        val updated = state.withoutModel(first.id)
+        assertEquals(third, updated.model("记账"))
+        assertNull(updated.model("记账", true))
+        assertEquals(second, updated.model("分类"))
+        assertNull(updated.model("分类", true))
+        assertNull(updated.model("问答"))
+        assertFalse(first.id in updated.routes.values)
+        assertNull(state.routeModel("记账", false, third.id).model("记账", true))
+        val empty = updated.withoutModel(second.id).withoutModel(third.id)
+        val restored = unpack(pack(empty, "temporary-test"), "temporary-test")
+        assertTrue(restored.models.isEmpty() && restored.routes.isEmpty())
+        assertEquals(state.bills, restored.bills)
+        assertNull(restored.model("记账"))
+        assertEquals(second, restored.copy(models = listOf(second)).model("分类"))
+    }
+
+    @Test
+    fun originalChoicesPreserveDuplicates() {
+        val links = List(75) { row.copy(id = uid()) }
+        val options = originalChoices(links)
+        assertEquals(links, options.values.toList())
+        assertFalse(options.keys.first().contains(links.first().id.take(5)))
+    }
+
+    @Test
     fun modelLabelsAndOriginalText() {
         val one = book.models.single()
         assertEquals("DeepSeek · deepseek-flash", modelOptions(listOf(one)).keys.single())

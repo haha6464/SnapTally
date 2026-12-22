@@ -1,8 +1,10 @@
 package dev.snaptally
 
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,7 +43,7 @@ class JournalUiTest {
         ui.runOnUiThread {
             ui.activity.setContent {
                 val b by fixture.data.collectAsState()
-                MaterialTheme {
+                JournalTheme(b!!.theme == 2 || b!!.theme == 0 && isSystemInDarkTheme()) {
                     CompositionLocalProvider(
                         LocalStore provides fixture,
                         LocalBook provides b!!,
@@ -61,6 +63,83 @@ class JournalUiTest {
         fixture.close()
         ctx.deleteDatabase(filename)
         ctx.deleteSharedPreferences(filename)
+    }
+
+    @Test
+    fun buttonsMatchPaperTheme() {
+        runBlocking { fixture.change { it.copy(bills = emptyList()) } }
+        for (mode in listOf(1, 2)) {
+            runBlocking { fixture.change { it.copy(theme = mode) } }
+            ui.waitForIdle()
+            val accent = Skin(mode == 2).accent.toArgb()
+            val plus = ui.onNodeWithContentDescription("手动记账")
+            val guide = ui.onNodeWithText("配置模型 API").performScrollTo()
+            listOf(plus, guide).forEach { node ->
+                val image = node.captureToImage().toPixelMap()
+                var matching = 0
+                for (x in 0 until image.width step 4) for (y in 0 until image.height step 4) if (
+                    image[x, y].toArgb() == accent
+                )
+                    matching++
+                Assert.assertTrue(
+                    "Missing journal accent on button in theme $mode",
+                    matching > image.width * image.height / 64,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun swipeLastModelAndReturnToGuide() {
+        val m = fixture.book.models.single()
+        fixture.secret(m.id, "only-a-test")
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("模型管理").performScrollTo().performClick()
+        fun swipe() {
+            ui.onNodeWithText("已保存密钥", substring = true).performTouchInput { swipeLeft() }
+            ui.onNodeWithText("删除").assertIsDisplayed().performClick()
+        }
+        swipe()
+        ui.onNodeWithText("取消").performClick()
+        Assert.assertTrue(fixture.configured(m))
+        swipe()
+        ui.onNodeWithText("确认删除").performClick()
+        ui.waitUntil(4000) { fixture.book.models.isEmpty() }
+        Assert.assertFalse(fixture.configured(m))
+        Assert.assertEquals(2, fixture.book.bills.size)
+        ui.onNodeWithText("还没有模型").assertIsDisplayed()
+        ui.onNodeWithText("主模型").assertDoesNotExist()
+        ui.onNodeWithText("账单").performClick()
+        ui.onNodeWithText("配置模型 API").performScrollTo().performClick()
+        ui.onNodeWithText("添加模型").performClick()
+        ui.onNodeWithText("保存模型").performScrollTo().performClick()
+        ui.waitUntil(4000) { fixture.book.models.size == 1 }
+        Assert.assertNotEquals(m.id, fixture.book.model("记账")?.id)
+        Assert.assertFalse(fixture.configured(fixture.book.models.single()))
+    }
+
+    @Test
+    fun chooseModelsAndCategory() {
+        val second = Model(name = "测试模型", model = "mock")
+        runBlocking { fixture.change { it.copy(models = it.models + second) } }
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("模型管理").performScrollTo().performClick()
+        ui.onAllNodesWithText("备用模型").onFirst().performScrollTo().performClick()
+        ui.onNodeWithText("记账 · 备用模型").assertIsDisplayed()
+        ui.onNode(hasText("测试模型 · mock") and isSelectable()).performClick()
+        ui.waitUntil(4000) { fixture.book.model("记账", true)?.id == second.id }
+        ui.onAllNodesWithText("主模型").onFirst().performScrollTo().performClick()
+        ui.onNodeWithText("记账 · 主模型").assertIsDisplayed()
+        ui.onNode(hasText("测试模型 · mock") and isSelectable()).performClick()
+        ui.waitUntil(4000) { fixture.book.model("记账")?.id == second.id }
+        Assert.assertNull(fixture.book.model("记账", true))
+        ui.onNodeWithText("账单").performClick()
+        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText("餐饮食品 · 日常餐食").performScrollTo().performClick()
+        ui.onNodeWithText("选择分类").assertIsDisplayed()
+        ui.onNode(hasSetTextAction() and hasText("搜索一级或二级分类")).performTextInput("游戏")
+        ui.onNode(hasText("游戏") and isSelectable()).performClick()
+        ui.onNodeWithText("数字服务 · 游戏").assertExists()
     }
 
     @Test

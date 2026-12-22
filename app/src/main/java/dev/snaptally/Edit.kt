@@ -22,37 +22,6 @@ import java.time.*
 import kotlinx.coroutines.*
 
 @Composable
-fun Select(label: String, value: String, options: List<String>, onSelect: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(round)
-                .background(p.soft)
-                .clickable { open = true }
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Hint(label)
-            Spacer(Modifier.width(9.dp))
-            Label(value.ifBlank { "请选择" }, mod = Modifier.weight(1f))
-            Icon(Icons.Default.ArrowDropDown, null)
-        }
-        DropdownMenu(open, { open = false }, Modifier.heightIn(max = 370.dp)) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(option) },
-                    onClick = {
-                        open = false
-                        onSelect(option)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun BillEditor(
     original: Bill,
     close: () -> Unit,
@@ -89,7 +58,7 @@ fun BillEditor(
             Field(row.date, "日期 yyyy-MM-dd") { row = row.copy(date = it) }
             if (row.kind in types.take(2)) {
                 val opts = b.active().filter { it.startsWith("收入/") == (row.kind == "收入") }
-                Select("分类", row.cat, opts) { row = row.copy(cat = it) }
+                Select("分类", row.cat, opts, categories = true) { row = row.copy(cat = it) }
                 if (row.cat != original.cat && row.kind == "支出")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(learn, { learn = it })
@@ -138,25 +107,15 @@ fun BillEditor(
                                     if (row.kind == "收回") t.due(it) > 0 else t.cost(it) > 0)
                         }
                         .sortedByDescending { it.date }
-                var filter by remember { mutableStateOf("") }
-                Field(filter, "筛选原账日期或名称") { filter = it }
-                val choices =
-                    links
-                        .filter { (it.date + it.title).contains(filter) || it.id == row.link }
-                        .take(60)
-                        .associateBy {
-                            it.date +
-                                " " +
-                                it.title +
-                                " " +
-                                it.amount.money() +
-                                " · " +
-                                it.id.take(5)
-                        }
+                val choices = originalChoices(links)
                 Select(
                     "原账",
                     choices.entries.find { it.value.id == row.link }?.key.orEmpty(),
                     choices.keys.toList(),
+                    title = "选择原账",
+                    searchable = true,
+                    emptyText = "没有可关联的原支出",
+                    detail = { choices[it]?.cat.orEmpty() },
                 ) {
                     row = row.copy(link = choices.getValue(it).id)
                 }

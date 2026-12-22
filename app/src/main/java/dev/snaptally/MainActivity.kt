@@ -63,26 +63,8 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !dark
                     window.navigationBarColor = if (dark) 0xff281f19.toInt() else 0xfffff9ed.toInt()
                 }
-                val skin = remember(dark) { Skin(dark) }
-                val scheme = if (dark) darkColorScheme() else lightColorScheme()
-                MaterialTheme(
-                    colorScheme =
-                        scheme.copy(
-                            primary = skin.accent,
-                            onPrimary = skin.paper,
-                            background = skin.paper,
-                            onBackground = skin.ink,
-                            surface = skin.paper,
-                            onSurface = skin.ink,
-                            surfaceVariant = skin.soft,
-                            onSurfaceVariant = skin.sub,
-                            outline = skin.edge,
-                            secondaryContainer = skin.soft,
-                            onSecondaryContainer = skin.ink,
-                        )
-                ) {
+                JournalTheme(dark) {
                     CompositionLocalProvider(
-                        LocalSkin provides skin,
                         LocalBook provides b,
                         LocalStore provides s,
                         LocalTotals provides remember(b.bills) { Totals(b.bills) },
@@ -101,6 +83,47 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == "dev.snaptally.QUICK") quick++
+    }
+}
+
+@Composable
+fun JournalTheme(dark: Boolean, content: @Composable () -> Unit) {
+    val skin = remember(dark) { Skin(dark) }
+    val scheme = if (dark) darkColorScheme() else lightColorScheme()
+    MaterialTheme(
+        colorScheme =
+            scheme.copy(
+                primary = skin.accent,
+                surfaceTint = skin.accent,
+                tertiary = skin.green,
+                onTertiary = skin.paper,
+                tertiaryContainer = skin.soft,
+                onTertiaryContainer = skin.ink,
+                errorContainer = skin.soft,
+                onErrorContainer = skin.red,
+                onPrimary = skin.paper,
+                background = skin.paper,
+                onBackground = skin.ink,
+                surface = skin.paper,
+                onSurface = skin.ink,
+                surfaceVariant = skin.soft,
+                onSurfaceVariant = skin.sub,
+                outline = skin.edge,
+                secondary = skin.accent,
+                onSecondary = skin.paper,
+                primaryContainer = skin.tile,
+                onPrimaryContainer = skin.ink,
+                inverseSurface = skin.ink,
+                inverseOnSurface = skin.paper,
+                inversePrimary = if (dark) Color(0xff80401e) else Color(0xffffcd90),
+                outlineVariant = skin.edge,
+                error = skin.red,
+                onError = skin.paper,
+                secondaryContainer = skin.soft,
+                onSecondaryContainer = skin.ink,
+            )
+    ) {
+        CompositionLocalProvider(LocalSkin provides skin, content = content)
     }
 }
 
@@ -218,7 +241,11 @@ fun Chip(name: String, selected: Boolean = false, click: () -> Unit) {
 
 @Composable
 fun Action(title: String, click: () -> Unit) {
-    Button(click, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    Button(
+        click,
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.paper),
+    ) {
         Text(title, fontWeight = FontWeight.Bold)
     }
 }
@@ -237,7 +264,15 @@ fun Field(
         label = { Text(name) },
         singleLine = hidden || number,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(13.dp),
+        shape = round,
+        colors =
+            OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = p.card,
+                focusedContainerColor = p.card,
+                unfocusedLabelColor = p.sub,
+                unfocusedBorderColor = p.edge,
+                focusedBorderColor = p.accent,
+            ),
         visualTransformation =
             if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions =
@@ -576,7 +611,7 @@ fun Main(quick: Int) {
     CompositionLocalProvider(LocalLines provides actions) {
         Scaffold(
             Modifier.imePadding(),
-            snackbarHost = { SnackbarHost(snack) },
+            snackbarHost = { SnackbarHost(snack) { Snackbar(it, shape = round) } },
             bottomBar = {
                 Column(Modifier.background(p.paper).navigationBarsPadding()) {
                     if (page <= 1) {
@@ -664,6 +699,11 @@ fun Main(quick: Int) {
                             FilledIconButton(
                                 { if (input.isBlank()) edit = Bill() else submit() },
                                 Modifier.size(46.dp),
+                                colors =
+                                    IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = p.accent,
+                                        contentColor = p.paper,
+                                    ),
                             ) {
                                 Icon(
                                     if (input.isBlank()) Icons.Default.Add
@@ -749,7 +789,36 @@ fun Main(quick: Int) {
                                     Field(search.trimStart(), "搜索所有月份") {
                                         search = it.ifEmpty { " " }
                                     }
-                                if (lines.isEmpty() && search == "") {
+                                if (search == "" && b.models.isEmpty() && b.bills.isNotEmpty()) {
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clip(round)
+                                            .background(p.soft)
+                                            .clickable {
+                                                open(3)
+                                                settingsStart = "模型管理"
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Cat(44)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Label("配置模型 API", 15, p.accent, true)
+                                            Hint("开启 AI 记账、聊天和回顾")
+                                        }
+                                        Icon(
+                                            Icons.Default.KeyboardArrowRight,
+                                            null,
+                                            tint = p.accent,
+                                        )
+                                    }
+                                }
+                                if (
+                                    lines.isEmpty() &&
+                                        search == "" &&
+                                        !(b.models.isEmpty() && b.bills.isNotEmpty())
+                                ) {
                                     Spacer(Modifier.height(18.dp))
                                     Panel {
                                         if (

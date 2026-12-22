@@ -66,7 +66,7 @@ fun Categories() {
                 items(b.rules.toList()) { (k, v) ->
                     Panel {
                         Label(k)
-                        Select("默认", v, b.active()) { c ->
+                        Select("默认", v, b.active(), title = "默认分类", categories = true) { c ->
                             s.edit { it.copy(rules = it.rules + (k to c)) }
                         }
                         TextButton({ s.edit { it.copy(rules = it.rules - k) } }) { Text("删除偏好") }

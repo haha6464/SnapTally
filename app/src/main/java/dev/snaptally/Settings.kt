@@ -64,7 +64,18 @@ fun Settings(start: String = "") {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Label("启动时自动弹出键盘", mod = Modifier.weight(1f))
-                            Switch(b.auto, { v -> s.edit { it.copy(auto = v) } })
+                            Switch(
+                                b.auto,
+                                { v -> s.edit { it.copy(auto = v) } },
+                                colors =
+                                    SwitchDefaults.colors(
+                                        checkedThumbColor = p.paper,
+                                        checkedTrackColor = p.accent,
+                                        uncheckedTrackColor = p.soft,
+                                        uncheckedThumbColor = p.sub,
+                                        uncheckedBorderColor = p.edge,
+                                    ),
+                            )
                         }
                         Hint("长按桌面图标，选择「快速记账」也能直接输入。")
                     }
@@ -202,67 +213,141 @@ fun Models() {
     val b = book
     var active by remember { mutableStateOf<Model?>(null) }
     var status by remember { mutableStateOf("") }
-    Column(
-        Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        modelOptions(b.models).forEach { (display, m) ->
+    var opened by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<Model?>(null) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) opened = null }
+    val options = modelOptions(b.models)
+    Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (options.isEmpty()) {
             Panel {
-                Label(display, 16, bold = true)
-                Hint(m.url)
-                Hint(
-                    (if (s.configured(m)) "已保存密钥" else "未配置密钥") +
-                        " · " +
-                        m.calls +
-                        " 次调用 · " +
-                        m.tokens +
-                        " Token"
-                )
-                FlowRowX {
-                    Chip("编辑") { active = m }
-                    Chip("测试连接") {
-                        status = "正在测试…"
-                        s.runTask {
-                            status =
-                                runCatching {
-                                        s.ask("记账", "仅输出 JSON 对象 {\"amount\":数字}", "午饭18", true, m)
-                                    }
-                                    .fold(
-                                        {
-                                            if (org.json.JSONObject(it).optInt("amount") == 18)
-                                                "连接成功，金额识别正确"
-                                            else "连接成功，请检查模型输出"
-                                        },
-                                        { it.message.orEmpty() },
-                                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cat(62)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Label("还没有模型", 17, bold = true)
+                        Hint("添加模型并填写 API Key，即可使用 AI 记账、聊天和回顾。")
+                    }
+                }
+                Hint("本地记账、统计和已有账单仍然可用。")
+            }
+        } else Hint("左滑模型卡片可删除配置")
+        options.forEach { (display, m) ->
+            key(m.id) {
+                SwipeToReveal(m.id, opened, { opened = it }, { removing = m }) {
+                    Panel {
+                        Label(display, 16, bold = true)
+                        Hint(m.url)
+                        Hint(
+                            (if (s.configured(m)) "已保存密钥" else "未配置密钥") +
+                                " · " +
+                                m.calls +
+                                " 次调用 · " +
+                                m.tokens +
+                                " Token"
+                        )
+                        FlowRowX {
+                            Chip("编辑") {
+                                opened = null
+                                active = m
+                            }
+                            Chip("测试连接") {
+                                opened = null
+                                status = "正在测试…"
+                                s.runTask {
+                                    status =
+                                        runCatching {
+                                                s.ask(
+                                                    "记账",
+                                                    "仅输出 JSON 对象 {\"amount\":数字}",
+                                                    "午饭18",
+                                                    true,
+                                                    m,
+                                                )
+                                            }
+                                            .fold(
+                                                {
+                                                    if (
+                                                        org.json.JSONObject(it).optInt("amount") ==
+                                                            18
+                                                    )
+                                                        "连接成功，金额识别正确"
+                                                    else "连接成功，请检查模型输出"
+                                                },
+                                                { it.message.orEmpty() },
+                                            )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
         if (status.isNotBlank()) Hint(status)
-        Action("添加模型") { active = Model() }
-        Hint("备用服务在主模型故障时接收同一任务的数据，可能包含账单和相关记忆。仅选择你信任的服务。")
-        tasks.forEach { task ->
-            Panel {
-                Label(task, 17, bold = true)
-                listOf(false, true).forEach { other ->
-                    val key = task + if (other) "备用" else ""
-                    val options = modelOptions(b.models)
-                    val selected =
-                        options.entries.find { it.value.id == b.model(task, other)?.id }?.key
-                            ?: "关闭"
-                    Select(
-                        if (other) "备用" else "主模型",
-                        selected,
-                        options.keys.toList() + if (other) listOf("关闭") else emptyList(),
-                    ) { k ->
-                        s.edit { it.copy(routes = it.routes + (key to options[k]?.id.orEmpty())) }
+        Action("添加模型") {
+            opened = null
+            active = Model()
+        }
+        if (b.models.isNotEmpty()) {
+            Hint("备用服务在主模型故障时接收同一任务的数据，可能包含账单和相关记忆。仅选择你信任的服务。")
+            tasks.forEach { task ->
+                Panel {
+                    Label(task, 17, bold = true)
+                    listOf(false, true).forEach role@{ other ->
+                        val primary = b.model(task)
+                        if (other && primary == null) return@role
+                        val label = if (other) "备用模型" else "主模型"
+                        val choices = options.filterValues { !other || it.id != primary?.id }
+                        val selected =
+                            choices.entries.find { it.value.id == b.model(task, other)?.id }?.key
+                                ?: if (other) "关闭" else ""
+                        Select(
+                            label,
+                            selected,
+                            if (other) listOf("关闭") + choices.keys else choices.keys.toList(),
+                            title = "$task · $label",
+                            detail = { k ->
+                                val model = choices[k]
+                                if (model == null) {
+                                    if (choices.isEmpty()) "添加另一个模型后可设置备用" else "仅使用主模型"
+                                } else
+                                    (android.net.Uri.parse(model.url).host ?: model.url) +
+                                        if (s.configured(model)) "" else " · 未配置密钥"
+                            },
+                        ) { k ->
+                            s.edit { it.routeModel(task, other, choices[k]?.id.orEmpty()) }
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.height(18.dp))
+    }
+    removing?.let { m ->
+        Sheet("删除模型配置？", { removing = null }) {
+            Label(options.entries.find { it.value.id == m.id }?.key.orEmpty(), 16, bold = true)
+            Hint("将同时删除这份配置在本机保存的 API Key。账单、聊天和回顾会保留。")
+            if (b.models.size == 1) Hint("删除后仍可离线记账，首页会重新显示 API 配置引导。")
+            else if (tasks.any { b.model(it)?.id == m.id })
+                Hint("已指定备用模型的任务会改用该备用模型，其余受影响的任务需重新选择主模型。")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton({ removing = null }, Modifier.weight(1f)) { Text("取消") }
+                Button(
+                    {
+                        s.runTask {
+                            s.removeModel(m.id)
+                            status = ""
+                            removing = null
+                        }
+                    },
+                    Modifier.weight(1f),
+                    colors =
+                        ButtonDefaults.buttonColors(containerColor = p.red, contentColor = p.paper),
+                ) {
+                    Text("确认删除")
+                }
+            }
+        }
     }
     active?.let { m ->
         var name by remember { mutableStateOf(m.name) }
@@ -291,7 +376,7 @@ fun Models() {
                         "请填写有效的 HTTPS 地址、名称和模型"
                     }
                     require(m.url == next.url || key.isNotBlank()) { "请重新填写密钥" }
-                    val replacement = if (m.url != next.url) next.copy(id = uid()) else next
+                    val replacement = if (key.isNotBlank()) next.copy(id = uid()) else next
                     if (key.isNotBlank()) s.secret(replacement.id, key.trim())
                     s.change {
                         it.copy(
@@ -305,22 +390,12 @@ fun Models() {
                                 },
                         )
                     }
+                    if (replacement.id != m.id) s.forgetModelKey(m.id)
+                    status = ""
                     active = null
                     s.drain()
                 }
             }
-            if (m in b.models && b.models.size > 1)
-                TextButton({
-                    s.edit {
-                        it.copy(
-                            models = it.models.filterNot { v -> v.id == m.id },
-                            routes = it.routes.filterValues { v -> v != m.id },
-                        )
-                    }
-                    active = null
-                }) {
-                    Text("移除配置")
-                }
         }
     }
 }

@@ -92,70 +92,80 @@ val LocalLines = staticCompositionLocalOf<LineActions> { error("Ledger actions r
 fun LedgerLine(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) =
     key(b.id) {
         val actions = LocalLines.current
-        val revealed = actions.opened == b.id
-        val width = with(LocalDensity.current) { 84.dp.toPx() }
-        var drag by remember { mutableStateOf<Float?>(null) }
-        val shift by
-            animateFloatAsState(
-                drag ?: if (revealed) -width else 0f,
-                animationSpec = if (drag != null) snap() else tween(165),
-                label = "删除操作",
-            )
-        BackHandler(revealed) { actions.opened = null }
-        DisposableEffect(actions, b.id) {
-            onDispose { if (actions.opened == b.id) actions.opened = null }
+        SwipeToReveal(b.id, actions.opened, { actions.opened = it }, { actions.delete(b) }) {
+            BillRow(b, hide) { if (actions.opened != null) actions.opened = null else edit(it) }
         }
-        Box(
-            Modifier.fillMaxWidth()
-                .clipToBounds()
-                .semantics {
-                    customActions =
-                        listOf(
-                            CustomAccessibilityAction(if (revealed) "收起删除" else "显示删除") {
-                                actions.opened = if (revealed) null else b.id
-                                true
-                            }
-                        )
-                }
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state =
-                        rememberDraggableState { delta ->
-                            drag = ((drag ?: shift) + delta).coerceIn(-width, 0f)
-                        },
-                    onDragStarted = {
-                        drag = shift
-                        actions.opened = null
-                    },
-                    onDragStopped = { velocity ->
-                        val end = drag ?: 0f
-                        actions.opened =
-                            if (velocity < width * -5 || velocity < width * 5 && end < -width * .4f)
-                                b.id
-                            else null
-                        drag = null
-                    },
-                )
-        ) {
-            Box(Modifier.offset { IntOffset(shift.roundToInt(), 0) }) {
-                BillRow(b, hide) { if (actions.opened != null) actions.opened = null else edit(it) }
+    }
+
+@Composable
+fun SwipeToReveal(
+    id: String,
+    opened: String?,
+    setOpen: (String?) -> Unit,
+    delete: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val revealed = opened == id
+    val width = with(LocalDensity.current) { 84.dp.toPx() }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val shift by
+        animateFloatAsState(
+            drag ?: if (revealed) -width else 0f,
+            animationSpec = if (drag != null) snap() else tween(165),
+            label = "删除操作",
+        )
+    BackHandler(revealed) { setOpen(null) }
+    val currentOpened by rememberUpdatedState(opened)
+    DisposableEffect(id) { onDispose { if (currentOpened == id) setOpen(null) } }
+    Box(
+        Modifier.fillMaxWidth()
+            .clipToBounds()
+            .semantics {
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(if (revealed) "收起删除" else "显示删除") {
+                            setOpen(if (revealed) null else id)
+                            true
+                        }
+                    )
             }
-            if (shift < -.5f) {
-                Box(
-                    Modifier.align(Alignment.CenterEnd)
-                        .offset { IntOffset((width + shift).roundToInt(), 0) }
-                        .width(80.dp)
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xffb33732))
-                        .clickable(enabled = revealed) {
-                            actions.opened = null
-                            actions.delete(b)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Label("删除", 15, Color.White, true)
-                }
+            .draggable(
+                orientation = Orientation.Horizontal,
+                state =
+                    rememberDraggableState { delta ->
+                        drag = ((drag ?: shift) + delta).coerceIn(-width, 0f)
+                    },
+                onDragStarted = {
+                    drag = shift
+                    setOpen(null)
+                },
+                onDragStopped = { velocity ->
+                    val end = drag ?: 0f
+                    setOpen(
+                        if (velocity < width * -5 || velocity < width * 5 && end < -width * .4f) id
+                        else null
+                    )
+                    drag = null
+                },
+            )
+    ) {
+        Box(Modifier.offset { IntOffset(shift.roundToInt(), 0) }) { content() }
+        if (shift < -.5f) {
+            Box(
+                Modifier.align(Alignment.CenterEnd)
+                    .offset { IntOffset((width + shift).roundToInt(), 0) }
+                    .width(80.dp)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xffb33732))
+                    .clickable(enabled = revealed) {
+                        setOpen(null)
+                        delete()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Label("删除", 15, Color.White, true)
             }
         }
     }
+}

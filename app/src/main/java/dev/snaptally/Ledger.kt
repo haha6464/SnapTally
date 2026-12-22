@@ -36,10 +36,6 @@ val baseCats =
             val p = line.split(" ")
             (p.drop(1) + "其他").distinct().map { p.first() + "/" + it.replace("AI与算力", "AI 与算力") }
         }
-val symbols =
-    "餐饮食品:餐,交通出行:行,居住通信:住,日用购物:购,数字服务:AI,休闲旅行:游,学习办公:学,医疗健康:医,人情往来:礼,保险与费用:保,其他:杂,收入:收"
-        .split(",")
-        .associate { it.substringBefore(":") to it.substringAfter(":") }
 
 data class Bill(
     val id: String = uid(),
@@ -105,7 +101,7 @@ data class Book(
     val reports: List<Report> = emptyList(),
     val cats: List<String> = baseCats,
     val off: Set<String> = emptySet(),
-    val icons: Map<String, String> = symbols,
+    val icons: Map<String, String> = emptyMap(),
     val colors: Map<String, Int> = emptyMap(),
     val rules: Map<String, String> = emptyMap(),
     val aliases: Map<String, String> = emptyMap(),

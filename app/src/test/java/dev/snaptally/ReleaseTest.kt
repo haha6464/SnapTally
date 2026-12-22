@@ -117,6 +117,79 @@ class ReleaseTest {
     }
 
     @Test
+    fun deletingCategoriesPreservesBillsAndRules() {
+        val source = "餐饮食品/咖啡"
+        val dest = "餐饮食品/其他"
+        val coffee = row.copy(id = uid(), cat = source, title = "拿铁", originalInput = "拿铁60")
+        val old =
+            book.copy(
+                bills = listOf(coffee, row),
+                rules = mapOf("拿铁" to source),
+                colors = mapOf(source to 2),
+                icons = mapOf(source to "奶茶"),
+                aliases = mapOf("旧类/咖啡" to source),
+                reports = listOf(Report(from = coffee.date, to = coffee.date)),
+            )
+        val moved = old.deleteCategory(source, dest)
+        assertFalse(source in moved.cats || source in moved.icons || source in moved.colors)
+        assertEquals(listOf(coffee.copy(cat = dest), row), moved.bills)
+        assertEquals(dest, moved.rules["拿铁"])
+        assertEquals(dest, moved.aliases["旧类/咖啡"])
+        assertTrue(moved.reports.single().stale)
+        assertEquals(dest, classify(moved, Bill(title = "咖啡")).cat)
+        val other = "日用购物/其他"
+        val removed = moved.deleteCategory("餐饮食品", other)
+        assertTrue(removed.branch("餐饮食品").isEmpty())
+        assertEquals(other, removed.rules["拿铁"])
+        assertEquals(other, removed.aliases[source])
+        assertEquals(other, removed.bills.first().cat)
+        assertEquals(removed, unpack(pack(removed, "mockpass!!"), "mockpass!!"))
+        val added = removed.moveCat("", source, "咖啡", 0)
+        assertEquals(source, classify(added, Bill(title = "咖啡")).cat)
+        assertTrue(dest in added.cats)
+        for (path in listOf("其他", "收入", "餐饮食品/其他", "收入/其他", "其他/其他")) {
+            assertTrue(runCatching { old.deleteCategory(path, other) }.isFailure)
+        }
+        assertTrue(runCatching { old.deleteCategory(source, "收入/礼金") }.isFailure)
+        assertTrue(runCatching { old.deleteCategory("餐饮食品", dest) }.isFailure)
+        assertTrue(runCatching { old.deleteCategory("收入/礼金", dest) }.isFailure)
+        val withoutGift = old.deleteCategory("收入/礼金", "收入/其他")
+        assertFalse("收入/礼金" in withoutGift.upgradeLedger().cats)
+    }
+
+    @Test
+    fun iconLibraryAndLegacyLabels() {
+        val choices = stampSections.values.flatten()
+        assertEquals(40, choices.size)
+        assertEquals(choices.toSet(), stampPaths.keys)
+        assertTrue(book.cats.all { book.stampFor(it) in choices })
+        val old = book.copy(icons = mapOf("日用购物/其他" to "杂", "日用购物" to "⭐"))
+        assertEquals("日用购物", old.stampFor("日用购物/其他"))
+        val changed = old.moveCat("日用购物", "日用购物", "宠物", 3)
+        assertEquals("宠物", changed.stampFor("日用购物/其他"))
+        val custom = changed.moveCat("", "日用购物/猫粮", "水果", 5)
+        val restored = unpack(pack(custom, "mockpass!!"), "mockpass!!")
+        assertEquals("水果", restored.stampFor("日用购物/猫粮"))
+        assertEquals(5, restored.stampColor("日用购物/猫粮"))
+    }
+
+    @Test
+    fun giftIncomeSurvivesUpgradesAndUserChoices() {
+        val gift = "收入/礼金"
+        val legacy = book.copy(cats = listOf("收入/工资", "收入/其他收入", "其他/其他"))
+        val upgraded = legacy.upgradeLedger()
+        assertTrue(gift in upgraded.active())
+        assertEquals(upgraded, upgraded.upgradeLedger())
+        val renamed = book.moveCat(gift, "收入/收礼", "", 0)
+        assertFalse(gift in renamed.upgradeLedger().cats)
+        val disabled = book.copy(off = setOf(gift))
+        assertFalse(gift in disabled.upgradeLedger().active())
+        val oldBackup = book.copy(cats = book.cats - gift)
+        val restored = unpack(pack(oldBackup, "mockpass!!"), "mockpass!!")
+        assertTrue(gift in restored.active())
+    }
+
+    @Test
     fun preparedExport() {
         val prepared = System.getenv("SNAPTALLY_TEST_PREPARED").orEmpty()
         org.junit.Assume.assumeTrue(prepared.isNotEmpty())
@@ -124,7 +197,17 @@ class ReleaseTest {
         val raw = importSheet(origin, book)
         val bytes = File(prepared).readBytes()
         val reviewed = importSheet(bytes, book)
+        val migrated = book.copy(cats = book.cats - "收入/礼金")
+        val manual = migrated.moveCat("", "收入/礼金", "", 0)
+        assertEquals(reviewed.map { it.cat }, importSheet(bytes, manual).map { it.cat })
+        val afterUpgrade = importSheet(bytes, migrated.upgradeLedger())
+        assertEquals(reviewed.map { it.cat }, afterUpgrade.map { it.cat })
         assertEquals(raw.size, reviewed.size)
+        val redirected = importSheet(bytes, book.deleteCategory("收入/礼金", "收入/其他"))
+        assertEquals(
+            reviewed.map { if (it.cat == "收入/礼金") "收入/其他" else it.cat },
+            redirected.map { it.cat },
+        )
         val existing = book.copy(bills = raw.drop(1))
         val updated = existing.applyChanges(existing.categoryChanges(reviewed))
         assertEquals(existing.bills.size, updated.bills.size)

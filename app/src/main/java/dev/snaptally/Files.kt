@@ -212,13 +212,12 @@ private fun readExport(data: ByteArray, book: Book, reviewed: List<String>?): Li
                 if (reviewed == null) classify(book, raw)
                 else {
                     val path = reviewed[i]
-                    val category = if (path in enabled) path else book.aliases[path]
-                    require(
-                        category != null &&
-                            category in enabled &&
-                            category.startsWith("收入/") == (kind == "收入")
-                    ) {
-                        "第" + (i + 2) + "行分类不可用，请检查分类设置"
+                    val category = if (path in book.cats) path else book.aliases[path] ?: path
+                    val line = "第" + (i + 2) + "行"
+                    require(category in book.cats) { "$line 缺少分类「$category」，请在分类与偏好中新增" }
+                    require(category in enabled) { "$line 分类「$category」已停用，请在分类与偏好中恢复使用" }
+                    require(category.startsWith("收入/") == (kind == "收入")) {
+                        "$line 分类「$category」与收支方向不符"
                     }
                     raw.copy(cat = category)
                 }

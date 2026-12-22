@@ -66,6 +66,34 @@ class JournalUiTest {
     }
 
     @Test
+    fun chooseIconAndDeleteCategory() {
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("分类与偏好").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("在餐饮食品下新增").performClick()
+        ui.onNode(hasSetTextAction() and hasText("二级名称")).performTextInput("猫粮")
+        ui.onNodeWithText("生活").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("图标 · 宠物").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("图标颜色 3").performScrollTo().performClick()
+        ui.onNodeWithText("保存分类").performScrollTo().performClick()
+        ui.waitUntil(4000) { "餐饮食品/猫粮" in fixture.book.cats }
+        Assert.assertEquals("宠物", fixture.book.stampFor("餐饮食品/猫粮"))
+        Assert.assertEquals(2, fixture.book.stampColor("餐饮食品/猫粮"))
+        ui.onNodeWithText("日常餐食").performTouchInput { swipeLeft() }
+        ui.onNodeWithText("删除").performClick()
+        ui.onNodeWithText("取消").performClick()
+        Assert.assertTrue("餐饮食品/日常餐食" in fixture.book.cats)
+        ui.onNodeWithText("日常餐食").performTouchInput { swipeLeft() }
+        ui.onNodeWithText("删除").performClick()
+        ui.onNodeWithText("转入").performClick()
+        ui.onNode(hasSetTextAction() and hasText("搜索一级或二级分类")).performTextInput("猫粮")
+        ui.onNode(hasText("猫粮") and isSelectable()).performClick()
+        ui.onNodeWithText("确认删除").performClick()
+        ui.waitUntil(4000) { "餐饮食品/日常餐食" !in fixture.book.cats }
+        Assert.assertEquals(2, fixture.book.bills.size)
+        Assert.assertEquals("餐饮食品/猫粮", fixture.book.bills.single { it.title == "测试午饭" }.cat)
+    }
+
+    @Test
     fun buttonsMatchPaperTheme() {
         runBlocking { fixture.change { it.copy(bills = emptyList()) } }
         for (mode in listOf(1, 2)) {

@@ -144,7 +144,8 @@ fun Select(
                                         true,
                                     )
                                     val note =
-                                        if (categories) option.substringBefore("/")
+                                        if (categories && option.contains("/"))
+                                            option.substringBefore("/")
                                         else detail(option)
                                     if (note.isNotEmpty()) Label(note, 12, p.sub, lines = 2)
                                 }

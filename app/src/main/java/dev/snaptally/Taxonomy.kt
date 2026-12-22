@@ -21,11 +21,49 @@ fun fallbackFor(path: String) = path.substringBefore("/") + "/其他"
 fun completeCategories(names: List<String>): List<String> =
     (names + names.map(::fallbackFor)).distinct()
 
+fun canDeleteCategory(path: String) =
+    path.isNotBlank() && path != "收入" && path != "其他" && !path.endsWith("/其他")
+
+fun Book.branch(path: String) = cats.filter { it == path || it.startsWith("$path/") }.toSet()
+
+fun Book.destinations(path: String): List<String> {
+    val removed = branch(path)
+    return active().filter { it !in removed && it.startsWith("收入/") == path.startsWith("收入/") }
+}
+
+fun Book.deleteCategory(path: String, destination: String): Book {
+    val removed = branch(path)
+    require(canDeleteCategory(path) && removed.isNotEmpty()) { "不能删除这个分类" }
+    require(destination in destinations(path)) { "请选择同一收支方向的其他分类" }
+    fun redirect(value: String) = if (value in removed) destination else value
+    val affected = bills.filter { it.cat in removed }
+    val moved = bills.map { if (it.cat in removed) it.copy(cat = destination) else it }
+    val keys = removed + path
+    // Keep redirects for built-in local rules and previously prepared import files.
+    return updateBills(moved, affected)
+        .copy(
+            cats = cats - removed,
+            off = off - removed,
+            icons = icons - keys,
+            colors = colors - keys,
+            rules = rules.mapValues { redirect(it.value) },
+            aliases =
+                aliases.mapValues { redirect(it.value) } + removed.associateWith { destination },
+            suggestion = suggestion?.takeUnless { it.fallback in removed || it.target in removed },
+        )
+}
+
 // Old Room entries and encrypted backups store the same JSON shape.
 fun Book.upgradeLedger(): Book {
     val rename = mapOf("休闲旅行/游戏" to "数字服务/游戏", "收入/其他收入" to "收入/其他")
     fun migrate(path: String) = rename[path] ?: path
-    val paths = completeCategories(cats.map(::migrate))
+    val paths = completeCategories(cats.map(::migrate)).toMutableList()
+    // Existing books keep their own category list, even after the defaults change.
+    // A renamed or merged category must keep following its saved alias.
+    val gift = "收入/礼金"
+    if (gift !in paths && gift !in aliases && "收入/其他" in paths) {
+        paths.add(paths.indexOf("收入/其他"), gift)
+    }
     val updated =
         bills.map { row ->
             val input =

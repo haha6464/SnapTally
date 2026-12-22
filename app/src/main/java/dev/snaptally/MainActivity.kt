@@ -409,30 +409,19 @@ fun Hero(
 
 @Composable
 fun BillRow(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) {
-    val cat = book
-    val color =
-        colors[
-            (cat.colors[b.cat] ?: cat.colors[b.group] ?: b.group.hashCode().ushr(1)) % colors.size]
     Row(
         Modifier.fillMaxWidth().clip(round).clickable { edit(b) }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Box(
-            Modifier.size(41.dp).background(color.copy(alpha = .16f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Label(
-                cat.icons[b.cat] ?: cat.icons[b.group] ?: b.sub.take(1),
-                15,
-                if (p.dark) p.ink else color,
-                true,
-            )
-        }
+        CategoryStamp(b.cat)
         Column(Modifier.weight(1f)) {
             Label(b.title, 16, bold = true, lines = 1)
             Label(
-                b.sub + " · " + b.time.take(5) + if (b.flag.isNotEmpty()) " · " + b.flag else "",
+                (if (b.sub == "其他") b.group + " · 其他" else b.sub) +
+                    " · " +
+                    b.time.take(5) +
+                    if (b.flag.isNotEmpty()) " · " + b.flag else "",
                 12,
                 if (b.flag != "") p.red else p.sub,
                 lines = 2,
@@ -620,6 +609,7 @@ fun Main(quick: Int) {
                                         Text("撤销此笔")
                                     }
                             }
+                        if (!hide) b.suggestion?.let { idea -> SuggestionCard(idea) }
                         if (b.jobs.isNotEmpty()) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -762,19 +752,30 @@ fun Main(quick: Int) {
                                 if (lines.isEmpty() && search == "") {
                                     Spacer(Modifier.height(18.dp))
                                     Panel {
-                                        Label(
-                                            if (b.bills.isEmpty()) "从第一笔开始" else "这个月还没有账单",
-                                            18,
-                                            bold = true,
-                                        )
-                                        Hint("输入「午饭18，地铁4」就能记下两笔。")
-                                        if (b.bills.isEmpty())
-                                            TextButton({
-                                                open(3)
-                                                settingsStart = "旧账导入"
-                                            }) {
-                                                Text("从咔皮导入旧账  →")
+                                        if (
+                                            b.bills.isEmpty() && b.models.none { s.configured(it) }
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Cat(58)
+                                                Spacer(Modifier.width(10.dp))
+                                                Column {
+                                                    Label("让" + b.role + "帮你记账", 18, bold = true)
+                                                    Hint("配置 API Key，开启复杂记账、聊天和消费回顾。")
+                                                }
                                             }
+                                            Action("配置模型 API") {
+                                                open(3)
+                                                settingsStart = "模型管理"
+                                            }
+                                            Hint("也可以直接试试「午饭18，地铁4」，无需配置。")
+                                        } else {
+                                            Label(
+                                                if (b.bills.isEmpty()) "从第一笔开始" else "这个月还没有账单",
+                                                18,
+                                                bold = true,
+                                            )
+                                            Hint("输入「午饭18，地铁4」就能记下两笔。")
+                                        }
                                     }
                                 }
                             }
@@ -785,7 +786,12 @@ fun Main(quick: Int) {
                                     else ->
                                         b.bills
                                             .filter {
-                                                (it.title + it.cat + it.tags + it.date + it.flag)
+                                                (it.title +
+                                                        it.cat +
+                                                        it.tags +
+                                                        it.date +
+                                                        it.flag +
+                                                        it.originalInput)
                                                     .contains(search.trim(), true)
                                             }
                                             .sortedByDescending { it.date + it.time }
@@ -793,28 +799,27 @@ fun Main(quick: Int) {
                             visible
                                 .groupBy { it.date }
                                 .forEach { (day, group) ->
-                                    item(key = day) {
-                                        Row(
+                                    item(key = day) { DayHeader(day, group, hide) }
+                                    itemsIndexed(group, key = { _, row -> row.id }) { index, row ->
+                                        val last = index == group.lastIndex
+                                        Column(
                                             Modifier.fillMaxWidth()
-                                                .padding(top = 12.dp, bottom = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        bottomStart = if (last) 20.dp else 0.dp,
+                                                        bottomEnd = if (last) 20.dp else 0.dp,
+                                                    )
+                                                )
+                                                .background(p.card)
+                                                .padding(horizontal = 13.dp)
                                         ) {
-                                            Label(
-                                                when (day) {
-                                                    LocalDate.now().toString() -> "今天"
-                                                    LocalDate.now().minusDays(1).toString() -> "昨天"
-                                                    else -> day
-                                                },
-                                                15,
-                                                bold = true,
-                                                mod = Modifier.weight(1f),
-                                            )
-                                            if (!hide) Hint("支出 " + t.spent(group).money())
+                                            LedgerLine(row, hide) { edit = it }
+                                            if (!last)
+                                                HorizontalDivider(
+                                                    Modifier.padding(start = 54.dp),
+                                                    color = p.edge.copy(alpha = .40f),
+                                                )
                                         }
-                                        HorizontalDivider(color = p.edge)
-                                    }
-                                    items(group, key = { it.id }) {
-                                        LedgerLine(it, hide) { row -> edit = row }
                                     }
                                 }
                         }

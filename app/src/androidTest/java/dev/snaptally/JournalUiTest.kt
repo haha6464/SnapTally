@@ -27,7 +27,12 @@ class JournalUiTest {
                 it.copy(
                     bills =
                         listOf(
-                            Bill(title = "测试午饭", amount = 1800, cat = "餐饮食品/日常餐食"),
+                            Bill(
+                                title = "测试午饭",
+                                originalInput = "测试午饭18，测试机时32",
+                                amount = 1800,
+                                cat = "餐饮食品/日常餐食",
+                            ),
                             Bill(title = "测试机时", amount = 3200, cat = "数字服务/AI 与算力"),
                         )
                 )
@@ -56,6 +61,44 @@ class JournalUiTest {
         fixture.close()
         ctx.deleteDatabase(filename)
         ctx.deleteSharedPreferences(filename)
+    }
+
+    @Test
+    fun onboardingAndChartFilter() {
+        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText("测试午饭18，测试机时32").assertIsDisplayed()
+        ui.onNodeWithContentDescription("关闭").performClick()
+        ui.onNodeWithText("本月支出").performClick()
+        ui.onNodeWithText("分类").performClick()
+        ui.onNodeWithText("餐饮食品").performClick()
+        ui.onNodeWithText("支出明细 · 1 笔").assertIsDisplayed()
+        ui.onNodeWithText("测试午饭").assertIsDisplayed()
+        ui.onNodeWithText("测试机时").assertDoesNotExist()
+        ui.onNode(hasText("日常餐食") and hasText("¥ 18.00")).performClick()
+        ui.onNodeWithText("全部").performClick()
+        ui.onNodeWithText("支出明细 · 2 笔").assertIsDisplayed()
+        ui.onNodeWithText("账单").performClick()
+        runBlocking { fixture.change { it.copy(bills = emptyList()) } }
+        ui.waitForIdle()
+        ui.onNodeWithText("配置模型 API").performScrollTo().performClick()
+        ui.onNodeWithText("模型管理").assertIsDisplayed()
+        ui.onAllNodesWithText("DeepSeek · deepseek-flash").assertCountEquals(5)
+        ui.onAllNodesWithText("DeepSeek · deepseek-flash").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun suggestionMovesOnlyOneBill() {
+        val row = Bill(title = "宠物寄养", originalInput = "每月宠物寄养600", amount = 60000, cat = "日用购物/其他")
+        val gap =
+            org.json.JSONObject(
+                """{"name":"宠物照护","fit":0.08,"value":0.96,"reason":"现有购物分类没有宠物照护","recurring":true}"""
+            )
+        runBlocking { fixture.change { it.save(row).offerIdea(row, gap, LocalDate.now()) } }
+        ui.waitForIdle()
+        ui.onNodeWithText("查看建议").performClick()
+        ui.onNodeWithText("新增并移入").performClick()
+        ui.waitUntil(4000) { fixture.book.bills.any { it.id == row.id && it.cat == "日用购物/宠物照护" } }
+        Assert.assertEquals(3, fixture.book.bills.size)
     }
 
     @Test

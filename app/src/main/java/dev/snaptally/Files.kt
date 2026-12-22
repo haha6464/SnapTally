@@ -88,7 +88,76 @@ private fun parseSheet(
     return rows
 }
 
-fun importSheet(data: ByteArray, book: Book): List<Bill> {
+private val legacyGroups =
+    mapOf(
+        "餐饮" to "餐饮食品",
+        "购物" to "日用购物",
+        "交通" to "交通出行",
+        "住房" to "居住通信",
+        "休闲娱乐" to "休闲旅行",
+        "保险理财" to "保险与费用",
+        "资金往来" to "人情往来",
+    )
+
+// Re-apply a prepared file to a prior import only by matching original rows.
+fun Book.categoryChanges(reviewed: List<Bill>): List<Bill> {
+    val paths =
+        reviewed
+            .groupBy { it.source }
+            .mapValues { entry -> entry.value.map { it.cat }.distinct().singleOrNull() }
+    return bills
+        .filter { it.batch == reviewed.first().batch && it.kind in types.take(2) }
+        .mapNotNull { old ->
+            val path = paths[old.source] ?: return@mapNotNull null
+            if (path == old.cat || path.startsWith("收入/") != (old.kind == "收入")) null
+            else
+                old.copy(
+                    cat = path,
+                    flag = old.flag.split(" · ").filterNot { it == "分类待核" }.joinToString(" · "),
+                )
+        }
+}
+
+fun Book.applyChanges(preview: List<Bill>): Book {
+    val changes = preview.associateBy { it.id }
+    val updated =
+        bills.map { old ->
+            val replacement = changes[old.id] ?: return@map old
+            require(
+                old.source == replacement.source &&
+                    old.batch == replacement.batch &&
+                    old.kind == replacement.kind &&
+                    replacement.cat in active()
+            ) {
+                "账本已变化，请重新读取"
+            }
+            old.copy(
+                cat = replacement.cat,
+                flag = old.flag.split(" · ").filterNot { it == "分类待核" }.joinToString(" · "),
+            )
+        }
+    require(bills.count { it.id in changes } == changes.size) { "账本已变化，请重新读取" }
+    return updateBills(updated, preview)
+}
+
+// A prepared ledger pairs the unmodified export with one reviewed path per source row.
+fun importSheet(bytes: ByteArray, book: Book): List<Bill> {
+    if (!bytes.take(4).toByteArray().contentEquals("STL1".toByteArray()))
+        return readExport(bytes, book, null)
+    val stream = DataInputStream(bytes.inputStream())
+    stream.skipBytes(4)
+    val size = stream.readInt()
+    require(size in 1..2_000_000 && size < stream.available()) { "分类清单长度异常" }
+    val manifest = ByteArray(size).also { stream.readFully(it) }
+    val obj = org.json.JSONObject(String(manifest, Charsets.UTF_8))
+    val original = stream.readBytes()
+    require(obj.getString("batch") == original.hashId()) { "分类清单和源文件不匹配" }
+    val paths = obj.getJSONArray("paths")
+    val reviewed = List(paths.length()) { paths.getString(it) }
+    return readExport(original, book, reviewed)
+}
+
+private fun readExport(data: ByteArray, book: Book, reviewed: List<String>?): List<Bill> {
     val hash = data.hashId()
     require(book.bills.none { it.batch == hash }) { "该文件已经导入" }
     val xml = mutableMapOf<String, ByteArray>()
@@ -110,6 +179,8 @@ fun importSheet(data: ByteArray, book: Book): List<Bill> {
             it.firstOrNull()?.get("L") == "备注" && it.first()["D"] == "金额" && it.first()["C"] == "类型"
         } ?: error("请选择咔皮收支账单 XLSX")
     require(sheets.none { it !== rows && it.size > 1 }) { "存在其他非空工作表，请分表导入收支账单" }
+    require(reviewed == null || reviewed.size == rows.size - 1) { "分类数量与账单不符" }
+    val enabled = book.active().toSet()
     val seen =
         book.bills.map { listOf(it.date, it.time, it.amount.toString(), it.kind) }.toMutableSet()
     return rows
@@ -123,25 +194,43 @@ fun importSheet(data: ByteArray, book: Book): List<Bill> {
             val time = r["B"].orEmpty()
             require(amount > 0 && kind in types.take(2)) { "请检查第" + (i + 2) + "行的方向或金额" }
             val title = r["L"].orEmpty().ifBlank { r["F"].orEmpty().ifBlank { "未命名" } }
-            val b =
-                classify(
-                    book,
-                    Bill(
-                        title = title,
-                        amount = amount,
-                        date = date,
-                        time = time,
-                        kind = kind,
-                        tags = r["G"].orEmpty(),
-                        batch = hash,
-                        source = gson.toJson(r),
-                    ),
+            val originalGroup = legacyGroups[r["E"]] ?: r["E"].orEmpty()
+            val raw =
+                Bill(
+                    title = title,
+                    cat = fallbackFor(originalGroup),
+                    originalInput = r["L"].orEmpty(),
+                    amount = amount,
+                    date = date,
+                    time = time,
+                    kind = kind,
+                    tags = r["G"].orEmpty(),
+                    batch = hash,
+                    source = gson.toJson(r),
                 )
+            val b =
+                if (reviewed == null) classify(book, raw)
+                else {
+                    val path = reviewed[i]
+                    val category = if (path in enabled) path else book.aliases[path]
+                    require(
+                        category != null &&
+                            category in enabled &&
+                            category.startsWith("收入/") == (kind == "收入")
+                    ) {
+                        "第" + (i + 2) + "行分类不可用，请检查分类设置"
+                    }
+                    raw.copy(cat = category)
+                }
             val flags =
                 listOfNotNull(
                     if (!seen.add(listOf(date, time, amount.toString(), kind))) "疑似重复" else null,
-                    if (b.cat == "其他/其他") "分类待核" else null,
-                    if (r["I"] == "否" || Regex("代付|报销|垫|转账|退[款回]|平摊|AA").containsMatchIn(title))
+                    if (reviewed == null && b.cat == "其他/其他") "分类待核" else null,
+                    if (
+                        r["I"] == "否" ||
+                            Regex("代付|报销|垫|转账|退[款回]|退还|押金|平摊|AA|提现|^投资", RegexOption.IGNORE_CASE)
+                                .containsMatchIn(title)
+                    )
                         "口径待核"
                     else null,
                     if (date > LocalDate.now().toString() || amount >= 1_000_000L) "日期或金额待核"
@@ -187,5 +276,5 @@ fun unpack(bytes: ByteArray, password: String): Book {
         restored.bills.distinctBy { it.id }.size == restored.bills.size &&
             restored.cats.isNotEmpty()
     )
-    return restored.copy(backupDir = "", backed = "")
+    return restored.copy(backupDir = "", backed = "").upgradeLedger()
 }

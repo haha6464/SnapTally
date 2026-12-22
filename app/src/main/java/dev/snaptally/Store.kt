@@ -93,16 +93,17 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                     entries
                         .filter { it.key.startsWith("b:") }
                         .map { gson.fromJson(it.json, Bill::class.java) }
-                data.value = settings.copy(bills = list.sortedByDescending { it.date + it.time })
+                val loaded = settings.copy(bills = list.sortedByDescending { it.date + it.time })
+                change(loaded) { it.upgradeLedger() }
             } catch (e: Exception) {
                 error.value = "账本读取失败，请保留应用数据"
             }
         }
 
-    suspend fun change(f: (Book) -> Book) =
+    suspend fun change(initial: Book? = null, f: (Book) -> Book) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val prev = book
+                val prev = initial ?: book
                 val next = f(prev)
                 if (next !== prev) {
                     val items = mutableListOf(item("book", next.copy(bills = emptyList())))
@@ -116,8 +117,8 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                             db.items().remove(it.map { id -> "b:" + id })
                         }
                     }
-                    data.value = next
                 }
+                data.value = next
             }
         }
 
@@ -133,7 +134,7 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
             }
         }
 
-    fun edit(f: (Book) -> Book) = runTask { change(f) }
+    fun edit(f: (Book) -> Book) = runTask { change(f = f) }
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -239,14 +240,16 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
         val raw = input.trim()
         if (raw.isBlank()) return@runTask
         val now = LocalDateTime.now()
-        val job = Job(raw, now.toString(), topic = book.topic)
+        val job = Job(input, now.toString(), topic = book.topic)
         // A trailing query can refer to the transaction entered in the same message.
         val parts = raw.split(Regex("[，,；;。]"))
         val question = parts.last().trim()
         val mixed = quote.isEmpty() && parts.size > 1 && answerLocal(book, question) != null
         val local =
             if (quote.isEmpty())
-                local(book, if (mixed) parts.dropLast(1).joinToString("，") else raw, now)
+                local(book, if (mixed) parts.dropLast(1).joinToString("，") else raw, now)?.map {
+                    it.copy(originalInput = input)
+                }
             else null
         if (local != null) {
             change { b ->
@@ -298,7 +301,7 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                 jobs =
                     it.jobs +
                         job.copy(
-                            text = if (quote.isBlank()) raw else "引用「" + quote + "」\n追问：" + raw
+                            text = if (quote.isBlank()) input else "引用「" + quote + "」\n追问：" + raw
                         )
             )
         }

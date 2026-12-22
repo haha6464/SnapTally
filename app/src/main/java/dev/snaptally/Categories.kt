@@ -30,16 +30,20 @@ fun Book.moveCat(old: String, new: String, icon: String, color: Int): Book {
             else -> s
         }
     val names = (cats.map { target(it) } + if (old == "") listOf(new) else emptyList()).distinct()
+    val muted = off.map { target(it) }.toSet()
+    val enabledGroups = names.filterNot { it in muted }.map(::fallbackFor).toSet()
     val moved = bills.map { it.copy(cat = target(it.cat)) }
     return updateBills(moved, bills.filter { it.cat != target(it.cat) })
         .copy(
-            cats = names,
+            cats = completeCategories(names),
             rules = rules.mapValues { target(it.value) },
-            off = off.map { target(it) }.toSet(),
+            off = muted - enabledGroups,
             aliases =
                 aliases.mapValues { target(it.value) } +
                     cats.filter { it != target(it) }.associateWith { target(it) },
             icons = icons.mapKeys { target(it.key) } + (new to icon),
+            suggestion =
+                suggestion?.takeIf { target(it.fallback) == it.fallback && it.target !in names },
             colors = colors.mapKeys { target(it.key) } + (new to color),
         )
 }
@@ -89,13 +93,8 @@ fun Categories() {
                                     .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Label(
-                                    b.icons[cat] ?: b.icons[group] ?: group.take(1),
-                                    14,
-                                    colors[b.colors[cat] ?: b.colors[group] ?: 0],
-                                    true,
-                                    Modifier.width(40.dp),
-                                )
+                                CategoryStamp(cat)
+                                Spacer(Modifier.width(10.dp))
                                 Label(cat.substringAfter("/"), 15, mod = Modifier.weight(1f))
                                 Hint(
                                     if (cat in b.off) "已停用"
@@ -114,8 +113,10 @@ fun Categories() {
         var color by remember { mutableIntStateOf(b.colors[src] ?: 0) }
         val affected = b.cats.filter { it == src || it.startsWith("$src/") }
         Sheet(if (parent) "一级分类" else "两级分类", { old = null }) {
-            Field(group, "一级名称") { group = it.trim().replace("/", "") }
-            if (!parent) Field(name, "二级名称") { name = it.trim().replace("/", "") }
+            if (src.endsWith("/其他")) Hint("$src · 保留为本类兜底")
+            else Field(group, "一级名称") { group = it.trim().replace("/", "") }
+            if (!parent && !src.endsWith("/其他"))
+                Field(name, "二级名称") { name = it.trim().replace("/", "") }
             Hint("填写新名称可创建或移动分类，填写已有名称将合并。收入固定使用「收入」一级。")
             Field(symbol, "图标文字或表情") { symbol = it.take(3) }
             FlowRowX {
@@ -140,7 +141,7 @@ fun Categories() {
                 )
                 FlowRowX {
                     val paused = affected.all { it in b.off }
-                    if ("其他/其他" !in affected && "收入/其他收入" !in affected)
+                    if (src != "其他" && src != "收入" && !src.endsWith("/其他"))
                         Chip(if (paused) "启用" else "停用") {
                             s.edit {
                                 it.copy(
@@ -165,7 +166,7 @@ fun Categories() {
                     group.isBlank() ||
                         (!parent && name.isBlank()) ||
                         (src != "" && src.substringBefore("/").equals("收入") != (group == "收入")) ||
-                        (src != new && (src == "其他" || src == "其他/其他" || src == "收入/其他收入"))
+                        (src != new && (src == "其他" || src.endsWith("/其他")))
                 )
                     s.error.value = "请填写完整分类，保留兜底类别与收支方向"
                 else {

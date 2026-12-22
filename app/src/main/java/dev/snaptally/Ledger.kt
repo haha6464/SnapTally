@@ -23,18 +23,18 @@ val baseCats =
 交通出行 公共交通 打车租车 城际出行 用车养车
 居住通信 房租 物业水电 维修家政 手机与宽带
 日用购物 日用品 服饰鞋包 个护 数码硬件 快递运费
-数字服务 AI与算力 软件订阅 云服务 网络工具
-休闲旅行 游戏 影音 线下娱乐 住宿 景点门票
+数字服务 AI与算力 软件订阅 云服务 网络工具 游戏
+休闲旅行 影音 线下娱乐 住宿 景点门票
 学习办公 书籍资料 课程考试 文具耗材 打印
 医疗健康 就医 药品 体检疫苗 运动健身
 人情往来 红包礼金 礼物 捐赠
 保险与费用 保险费 金融手续费
 其他 其他
-收入 工资 奖金 投资收益 其他收入"""
+收入 工资 奖金 投资收益 礼金"""
         .lines()
         .flatMap { line ->
             val p = line.split(" ")
-            p.drop(1).map { p.first() + "/" + it.replace("AI与算力", "AI 与算力") }
+            (p.drop(1) + "其他").distinct().map { p.first() + "/" + it.replace("AI与算力", "AI 与算力") }
         }
 val symbols =
     "餐饮食品:餐,交通出行:行,居住通信:住,日用购物:购,数字服务:AI,休闲旅行:游,学习办公:学,医疗健康:医,人情往来:礼,保险与费用:保,其他:杂,收入:收"
@@ -55,6 +55,7 @@ data class Bill(
     val flag: String = "",
     val batch: String = "",
     val source: String = "",
+    val originalInput: String = "",
 ) {
     val group
         get() = cat.substringBefore("/")
@@ -122,6 +123,9 @@ data class Book(
     val backupDir: String = "",
     val backed: String = "",
     val start: String = LocalDate.now().toString(),
+    val suggestion: CategoryIdea? = null,
+    val lastSuggested: Long = 0,
+    val declined: Set<String> = emptySet(),
 ) {
     fun active() = cats.filterNot { it in off }
 
@@ -130,6 +134,10 @@ data class Book(
         val dates = (affected + bills.filter { it.id in refs }).map { it.date }
         return copy(
             bills = list,
+            suggestion =
+                suggestion?.takeIf { idea ->
+                    list.any { it.id == idea.bill && it.cat == idea.fallback && it.amount > 0 }
+                },
             reports =
                 reports.map { r ->
                     if (dates.any { it in r.from..r.to }) r.copy(stale = true) else r
@@ -199,10 +207,11 @@ fun norm(s: String) = s.lowercase().replace(Regex("""[\s，,。！!￥¥]"""), "
 
 private val patterns =
     listOf(
-            "网吧|电玩|steam|游戏|王者|原神" to "游戏",
-            "token|deepseek|算力|gpu|openai|gpt|claude|gemini|硅基流动|模型充值|autodl|智谱|api充值|codex|cursor" to
+            "网吧|电玩厅|桌游" to "线下娱乐",
+            "steam|游戏|王者|原神|手游|皮肤充值" to "游戏",
+            "token|deepseek|算力|gpu|openai|gpt|claude|gemini|硅基流动|模型充值|autodl|智谱|api充值|codex|cursor|grok|aiapi" to
                 "AI 与算力",
-            "奶茶|喜茶|霸王茶姬|蜜雪|茶百道|古茗" to "奶茶",
+            "奶茶|奈雪的茶|沪上阿姨|喜茶|霸王茶姬|蜜雪|茶百道|古茗" to "奶茶",
             "咖啡|瑞幸|拿铁|美式|星巴克|库迪" to "咖啡",
             "矿泉水|饮料|可乐|汽水|酸奶|牛奶|果汁|买水|瓶水" to "其他饮品",
             "水果|香蕉|西瓜|葡萄|橙子|草莓|梨子" to "水果",
@@ -218,10 +227,10 @@ private val patterns =
             "服务器|云盘|网盘|域名|云主机" to "云服务",
             "vpn|机场订阅|代理" to "网络工具",
             "软件|订阅|office|notion|会员" to "软件订阅",
-            "电脑|手机|耳机|键盘|显卡|鼠标|硬盘|数据线|数码|充电器" to "数码硬件",
+            "钢化膜|手机膜|麦克风|手环|电脑|手机|耳机|键盘|显卡|鼠标|硬盘|数据线|数码|充电器" to "数码硬件",
             "衣服|鞋|外套|裤|袜" to "服饰鞋包",
             "超市|日用|纸巾|洗衣|牙膏|洗发" to "日用品",
-            "理发|剪发|护肤|洗面奶" to "个护",
+            "理发|剪头|剪发|护肤|洗面奶" to "个护",
             "快递|运费|邮费" to "快递运费",
             "酒店|住宿|民宿" to "住宿",
             "电影|视频|音乐|b站" to "影音",
@@ -253,8 +262,12 @@ fun classify(book: Book, b: Bill): Bill {
         listOfNotNull(
                 book.rules[key],
                 book.aliases[inferred] ?: inferred,
-                b.cat,
-                if (b.kind == "收入") "收入/其他收入" else "其他/其他",
+                b.cat.takeUnless { it == "其他/其他" },
+                fallbackFor(
+                    if (b.cat.isBlank() || b.cat == "其他/其他") book.aliases[inferred] ?: inferred
+                    else b.cat
+                ),
+                if (b.kind == "收入") "收入/其他" else "其他/其他",
             )
             .firstOrNull {
                 it in book.cats && it !in book.off && it.startsWith("收入/") == (b.kind == "收入")
@@ -314,6 +327,7 @@ fun local(book: Book, input: String, at: LocalDateTime): List<Bill>? {
             book,
             Bill(
                 title = name.trim(),
+                originalInput = input,
                 amount = amount,
                 kind = kind,
                 due = due,

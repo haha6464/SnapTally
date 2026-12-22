@@ -79,6 +79,12 @@ fun BillEditor(
                 }
             }
             Field(price, "流水金额（元）", number = true) { price = it }
+            if (row.originalInput.isNotBlank()) {
+                Hint("输入原文")
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Label(row.originalInput, 15)
+                }
+            }
             Field(row.title, "名称") { row = row.copy(title = it) }
             Field(row.date, "日期 yyyy-MM-dd") { row = row.copy(date = it) }
             if (row.kind in types.take(2)) {
@@ -157,14 +163,7 @@ fun BillEditor(
             }
             if (row.source != "") {
                 val raw = org.json.JSONObject(row.source)
-                Hint(
-                    "咔皮原分类 " +
-                        raw.optString("E") +
-                        " / " +
-                        raw.optString("F") +
-                        " · " +
-                        raw.optString("L")
-                )
+                Hint("咔皮原分类 " + raw.optString("E") + " / " + raw.optString("F"))
             }
             if (error != "") Label(error, color = p.red)
             Action("保存") {
@@ -183,6 +182,9 @@ fun BillEditor(
                     save(
                         row.copy(
                             amount = money,
+                            originalInput =
+                                if (!exists && row.batch.isEmpty()) row.title
+                                else original.originalInput,
                             due = owes,
                             flag = "",
                             cat = if (row.kind in types.take(2)) row.cat else row.kind,

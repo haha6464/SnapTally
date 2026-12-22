@@ -73,7 +73,7 @@ fun Settings(start: String = "") {
                                 "模型管理" to
                                     if (b.models.any { s.configured(it) }) "已配置" else "等待 API Key",
                                 "分类与偏好" to (b.active().size.toString() + " 个子类"),
-                                "旧账导入" to "咔皮 XLSX",
+                                "旧账导入" to "咔皮 / 已分类账单",
                                 "备份与恢复" to b.backed.ifBlank { "本地加密" },
                             )
                             .forEach { (k, v) ->
@@ -89,7 +89,7 @@ fun Settings(start: String = "") {
                                 }
                             }
                     }
-                    Hint("SnapTally  0.1.1   ·   数据保存在本机")
+                    Hint("SnapTally  ${BuildConfig.VERSION_NAME}   ·   数据保存在本机")
                     Spacer(Modifier.height(10.dp))
                 }
         }
@@ -206,9 +206,9 @@ fun Models() {
         Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        b.models.forEach { m ->
+        modelOptions(b.models).forEach { (display, m) ->
             Panel {
-                Label(m.name + " · " + m.model, 16, bold = true)
+                Label(display, 16, bold = true)
                 Hint(m.url)
                 Hint(
                     (if (s.configured(m)) "已保存密钥" else "未配置密钥") +
@@ -248,8 +248,7 @@ fun Models() {
                 Label(task, 17, bold = true)
                 listOf(false, true).forEach { other ->
                     val key = task + if (other) "备用" else ""
-                    val options =
-                        b.models.associateBy { it.name + " · " + it.model + " " + it.id.take(3) }
+                    val options = modelOptions(b.models)
                     val selected =
                         options.entries.find { it.value.id == b.model(task, other)?.id }?.key
                             ?: "关闭"
@@ -331,6 +330,8 @@ fun Migration() {
     val b = book
     val s = store
     var rows by remember { mutableStateOf(emptyList<Bill>()) }
+    var prepared by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf(true) }
     var active by remember { mutableStateOf<Bill?>(null) }
     var status by remember { mutableStateOf("") }
@@ -343,12 +344,33 @@ fun Migration() {
             if (uri != null)
                 s.runTask {
                     waiting = true
+                    rows = emptyList()
+                    status = ""
                     try {
                         val bytes =
                             s.ctx.contentResolver.openInputStream(uri)?.use { it.bounded() }
                                 ?: error("无法打开文件")
-                        rows = importSheet(bytes, s.book)
-                        status = "本地预览 · 尚未写入账本"
+                        prepared = bytes.take(4).toByteArray().contentEquals("STL1".toByteArray())
+                        val current = s.book
+                        val preview =
+                            importSheet(
+                                bytes,
+                                if (prepared) current.copy(bills = emptyList()) else current,
+                            )
+                        updating =
+                            prepared && current.bills.any { it.batch == preview.first().batch }
+                        rows =
+                            if (updating) current.categoryChanges(preview)
+                            else if (prepared && current.bills.isNotEmpty())
+                                importSheet(bytes, current)
+                            else preview
+                        status =
+                            when {
+                                updating && rows.isEmpty() -> "已导入该批次，分类一致，无需更新。"
+                                updating -> "已导入过这份文件。确认后只替换下列记录的分类，包括曾手动修改的分类。不会新增账单或恢复已删除的记录。"
+                                prepared -> "已读取人工分类 · 无需重分类 · 尚未写入"
+                                else -> "本地预览 · 尚未写入账本"
+                            }
                     } finally {
                         waiting = false
                     }
@@ -358,7 +380,7 @@ fun Migration() {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item {
             Panel {
-                Hint("读取咔皮 XLSX 收支账单，保留原始备注和分类。源文件不会改动。")
+                Hint("选择咔皮 XLSX 或已分类的 .stledger 文件。原始备注和原分类会一并保留。")
                 if (!waiting) Action("选择导出文件") { launch.launch(arrayOf("*/*")) }
                 if (status != "") Hint(status)
                 if (waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -374,23 +396,41 @@ fun Migration() {
                         FlowRowX {
                             Chip("异常", review) { review = true }
                             Chip("全部", !review) { review = false }
-                            Chip("AI 重分类") { ai = true }
+                            if (!prepared) Chip("AI 重分类") { ai = true }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(batch, { batch = it })
-                            Hint("改分类时同步相同备注")
-                        }
-                        Action("确认导入 " + rows.size + " 笔") {
+                        if (!updating)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(batch, { batch = it })
+                                Hint("改分类时同步相同备注")
+                            }
+                        Action((if (updating) "仅更新分类 " else "确认导入 ") + rows.size + " 笔") {
                             val snapshot = rows
+                            val replace = updating
+                            waiting = true
                             s.runTask {
-                                s.change { cur ->
-                                    require(cur.bills.none { it.batch == snapshot.first().batch }) {
-                                        "已导入"
+                                try {
+                                    s.change { cur ->
+                                        require(
+                                            snapshot.all {
+                                                it.kind !in types.take(2) || it.cat in cur.active()
+                                            }
+                                        ) {
+                                            "分类已更改，请重新选择文件"
+                                        }
+                                        if (replace) return@change cur.applyChanges(snapshot)
+                                        require(
+                                            cur.bills.none { it.batch == snapshot.first().batch }
+                                        ) {
+                                            "已导入"
+                                        }
+                                        cur.updateBills(snapshot + cur.bills, snapshot)
                                     }
-                                    cur.updateBills(snapshot + cur.bills, snapshot)
+                                    rows = emptyList()
+                                    status =
+                                        (if (replace) "已更新分类 " else "已导入 ") + snapshot.size + " 笔"
+                                } finally {
+                                    waiting = false
                                 }
-                                rows = emptyList()
-                                status = "已导入 " + snapshot.size + " 笔"
                             }
                         }
                     }
@@ -399,7 +439,8 @@ fun Migration() {
         }
         if (rows.isNotEmpty()) {
             items(if (review) filtered else rows, key = { it.id }) {
-                BillRow(it) { row -> active = row }
+                if (updating) Hint("改为 " + it.cat)
+                BillRow(it) { row -> if (!updating && !waiting) active = row }
             }
         } else {
             items(b.bills.filter { it.batch != "" }.groupBy { it.batch }.toList()) { (id, entries)

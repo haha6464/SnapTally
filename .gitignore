@@ -10,12 +10,16 @@ secrets.properties
 *.pem
 *.key
 *.p12
+*.dpapi
+*.lineage
+*.idsig
 *.jks
 *.keystore
 *.xls
 *.xlsx
 *.csv
 *.stb
+*.stledger
 *.db
 *.db-*
 *.sqlite*

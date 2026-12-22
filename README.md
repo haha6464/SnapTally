@@ -1,8 +1,12 @@
 # SnapTally
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 **用一句话记账，想了解开销时再展开看。** SnapTally 是一款本地优先的 Android 个人记账应用。常用短句由手机识别，复杂记账、聊天和消费回顾可以接入你选择的模型。
 
-Android 9.0+ · Kotlin · Jetpack Compose · Room · [MITNC-1.0](LICENSE)
+**[下载最新版 APK](https://github.com/haha6464/SnapTally/releases/latest/download/SnapTally.apk)** · [更新说明与 SHA-256 校验值](https://github.com/haha6464/SnapTally/releases/latest) · Android 9.0+
+
+首次打开可点「配置模型 API」设置密钥，也可以跳过配置，直接使用本地记账。
 
 ## 试着记一笔
 
@@ -20,13 +24,28 @@ Android 9.0+ · Kotlin · Jetpack Compose · Room · [MITNC-1.0](LICENSE)
 
 ## 日常使用
 
-- **账单** · 长按桌面图标可快速输入。点明细修改，左滑露出删除按钮，误删后可短暂撤销。金额旁的眼睛控制显隐，点月支出卡片进入对应月份的总览。
-- **分类** · 自定义两级分类、图标、颜色和标签。纠正分类后默认记住相同表达，也可以选择「仅改本次」。
+- **账单** · 长按桌面图标可快速输入。点明细查看只读输入原文或修改账单，左滑露出删除按钮，误删后可短暂撤销。金额旁的眼睛控制显隐，点月支出卡片进入对应月份的总览。
+- **分类** · 自定义两级分类、图标、颜色和标签。游戏和 AI 与算力归入数字服务。每个一级分类保留「其他」。纠正分类后默认记住相同表达，也可以选择「仅改本次」。
 - **聊天** · 自定义角色、称呼和本地回复，搜索或引用历史消息。「新话题」保留长期记忆。删除消息、遗忘偏好和删除账单是独立操作。
-- **统计** · 按个人实际承担金额查看分类构成、日历、年度热力图、趋势和排行。左右滑动切换月份或年份，点「回今天」查看当日明细。
+- **统计** · 按个人实际承担金额查看分类构成、日历、年度热力图、趋势和排行。点分类条形图筛选明细，再点子类缩小范围。六个月对比可单独展开。日历支持左右滑动和「回今天」。
 - **回顾** · 配置模型后可生成周报、月报、年报和自定义回顾。历史账单改动会刷新统计，已有报告可按需重新分析。
 
+### 什么时候会建议新增子类？
+
+AI 会先把账单记入现有分类。只有归到某个具体一级分类的「其他」、现有子类匹配度不超过 20%、新增价值评分至少 90% 时，才考虑提示。还要满足以下任一条件。
+
+- 近 90 天内至少有 3 个不同日期出现同名同类开销。
+- 这笔至少 500 元，原话和模型都明确表明属于周期性开销。
+
+每 30 天最多建议一次。接受后只新增一个子类，移动当前明细并记住偏好。拒绝会保留当前分类，今后不再推荐同一路径。历史导入不会触发提示。
+
 ## 安装与构建
+
+在 Android 手机上下载并打开 [SnapTally.apk](https://github.com/haha6464/SnapTally/releases/latest/download/SnapTally.apk)，按系统提示安装。更新时直接覆盖安装即可。如遇签名冲突，请保留原应用，先在应用内导出加密备份，避免卸载时丢失账本。
+
+### 从源码构建
+
+项目使用 Kotlin、Jetpack Compose 和 Room。[正式版发布流程](RELEASING.md) 使用独立的发布签名。
 
 使用 Android Studio 打开仓库根目录，选择 **JDK 17**，安装 **Android SDK Platform 35** 和 **Build Tools 34.0.0**。项目自带 Gradle Wrapper，首次构建需要联网下载依赖。
 
@@ -43,7 +62,7 @@ Windows PowerShell 下，最后一步使用 `.\gradlew.bat :app:testDebugUnitTes
 | `:app:assemblePersonal` | `app/build/outputs/apk/personal/app-personal.apk` |
 | `:app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` |
 
-`personal` 关闭调试，使用构建机器上的 Android 调试签名。请妥善保管签名，覆盖安装需要相同签名。换机或更换签名前请先导出加密备份。
+`personal` 关闭调试，使用构建机器上的 Android 调试签名。自行构建的 APK 通常无法直接覆盖 GitHub 正式版。换机或更换签名前请先导出加密备份。
 
 ## 可选的 AI 功能
 
@@ -56,7 +75,9 @@ Windows PowerShell 下，最后一步使用 `.\gradlew.bat :app:testDebugUnitTes
 
 ## 迁移与备份
 
-**导入咔皮账单**　进入「设置 → 旧账导入」，选择原始 XLSX 文件。先看本地预览，核对笔数、收支合计和异常记录，再确认导入。原始备注和分类会保留，已导入批次可撤销。导出区间重叠时请注意重复记录。如果其他工作表也有交易，请先单独导出收支表。
+**导入咔皮账单**　进入「设置 → 旧账导入」，选择原始 XLSX 文件。先看本地预览，核对笔数、收支合计和异常记录，再确认导入。也可以选择预先整理好的 `.stledger` 文件，直接按内附清单导入，无需重新分类。若原 XLSX 已导入，先预览差异，确认后只替换清单中匹配记录的分类。手动修改的分类也可能被覆盖。该文件内含完整原始账单，未加密，请勿公开。
+
+原始备注和分类会保留，已导入批次可撤销。导出区间重叠时请注意重复记录。如果其他工作表也有交易，请先单独导出收支表。
 
 **AI 重分类**　导入预览中的可选操作，会将交易描述、日期、金额等明细分批发给指定模型。只做本地预览无需 API Key。
 
@@ -67,7 +88,7 @@ Windows PowerShell 下，最后一步使用 `.\gradlew.bat :app:testDebugUnitTes
 - [账务与分类](app/src/main/java/dev/snaptally/Ledger.kt) · [存储与后台任务](app/src/main/java/dev/snaptally/Store.kt) · [模型与上下文](app/src/main/java/dev/snaptally/Agent.kt) · [导入与备份](app/src/main/java/dev/snaptally/Files.kt)
 - [应用入口](app/src/main/java/dev/snaptally/MainActivity.kt) · [手势与图标](app/src/main/java/dev/snaptally/JournalControls.kt) · [统计](app/src/main/java/dev/snaptally/Stats.kt) · [设置](app/src/main/java/dev/snaptally/Settings.kt)
 - [单元测试](app/src/test/java/dev/snaptally/JournalTest.kt) 使用虚构账单。可选的导出校验仅在设置 `SNAPTALLY_TEST_XLSX` 为本地文件绝对路径后运行。使用个人数据测试时请勿公开日志或报告。
-- [设备测试](app/src/androidTest/java/dev/snaptally) 使用临时数据库。请在模拟器或专用测试机运行 `./gradlew :app:connectedDebugAndroidTest`，避免测试工具影响日用安装。
+- [设备测试](app/src/androidTest/java/dev/snaptally) 使用独立包名 `dev.snaptally.debug` 和临时数据库。在模拟器或测试机运行 `./gradlew :app:connectedDebugAndroidTest`，避免测试工具影响日用安装。
 
 提交问题时请提供 Android 版本、复现步骤和虚构输入。请勿上传真实账单、密钥、聊天记录、备份或未脱敏截图。
 

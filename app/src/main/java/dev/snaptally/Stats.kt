@@ -119,7 +119,6 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var group by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
-    var tag by rememberSaveable { mutableStateOf("") }
     var rank by rememberSaveable { mutableIntStateOf(0) }
     var period by rememberSaveable { mutableIntStateOf(1) }
     var annual by rememberSaveable { mutableStateOf(false) }
@@ -128,6 +127,7 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
             mutableStateOf(if (month == YearMonth.now()) LocalDate.now() else month.atDay(1))
         }
     val groups = remember(t, month) { t.comparisonGroups(month) }
+    var showComparison by rememberSaveable { mutableStateOf(false) }
     var compare by remember(groups) { mutableStateOf(groups.take(2)) }
     val all = b.bills.filter { it.amount > 0 }
     val rows = all.filter { it.date.startsWith(month.toString()) }
@@ -143,24 +143,15 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
             .toList()
             .sortedByDescending { it.second }
     val list = rememberLazyListState()
-    LaunchedEffect(expense, group, filter, tag) {
+    LaunchedEffect(expense, group, filter) {
         if (expense.none { it.group == group }) group = ""
         if (expense.none { it.group == group && it.sub == filter }) filter = ""
-        if (
-            expense.none {
-                (group == "" || it.group == group) &&
-                    (filter == "" || it.sub == filter) &&
-                    it.tags.contains(tag)
-            }
-        )
-            tag = ""
     }
     val actions = LocalLines.current
     LaunchedEffect(tab, month, list.isScrollInProgress) { actions.opened = null }
     LaunchedEffect(tab, group, filter, month) { list.scrollToItem(0) }
     BackHandler(tab != 0) {
         when {
-            tag != "" -> tag = ""
             filter != "" -> filter = ""
             group != "" -> group = ""
             else -> tab = 0
@@ -185,7 +176,6 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                     tab = i
                     group = ""
                     filter = ""
-                    tag = ""
                 }
             }
         }
@@ -226,6 +216,7 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                             cats.forEachIndexed { i, (name, v) ->
                                 StatBar(name + "  %.1f%%".format(v * 100.0 / spent), v, spent, i) {
                                     tab = 1
+                                    filter = ""
                                     group = name
                                 }
                             }
@@ -248,22 +239,19 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                     }
                 item {
                     Panel {
-                        FlowRowX {
-                            Chip("全部", group == "") {
-                                group = ""
-                                filter = ""
-                                tag = ""
-                            }
-                            if (group != "")
-                                Chip(group, filter == "") {
+                        if (group.isNotBlank())
+                            FlowRowX {
+                                Chip("全部") {
+                                    group = ""
                                     filter = ""
-                                    tag = ""
                                 }
-                            if (filter != "") Chip(filter, true) { tag = "" }
-                        }
+                                Chip(group, filter.isBlank()) { filter = "" }
+                                if (filter.isNotBlank()) Chip("$filter ×", true) { filter = "" }
+                            }
                         Label("个人支出 ¥" + t.spent(selected).money(), 19, bold = true)
                         if (expense.isEmpty()) Hint("这个月还没有个人支出")
-                        if (filter.isBlank()) {
+                        if (selected.isNotEmpty() && filter.isBlank()) {
+                            Hint(if (group.isEmpty()) "点一级分类查看子类和对应明细" else "点子类进一步筛选明细")
                             selected
                                 .groupBy { if (group == "") it.group else it.sub }
                                 .toList()
@@ -274,31 +262,19 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                                     }
                                 }
                         }
-                        val tags =
-                            selected
-                                .flatMap { it.tags.split(Regex("[ ,，]+")) }
-                                .filter { it.isNotEmpty() }
-                                .distinct()
-                        if (tags.isNotEmpty())
-                            FlowRowX {
-                                tags.forEach { k ->
-                                    Chip(
-                                        k +
-                                            " " +
-                                            t.spent(selected.filter { it.tags.contains(k) })
-                                                .money(),
-                                        tag == k,
-                                    ) {
-                                        tag = if (tag == k) "" else k
-                                    }
-                                }
-                            }
                     }
                 }
                 if (groups.isNotEmpty())
                     item {
+                        TextButton({ showComparison = !showComparison }) {
+                            Text(if (showComparison) "收起分类对比 ↑" else "对比近六个月分类支出 ↓")
+                        }
+                    }
+                if (groups.isNotEmpty() && showComparison)
+                    item {
                         Panel {
                             Label("近六个月 · 分类对比", 17, bold = true)
+                            Hint("最多选择四个分类对比趋势，明细仍按上方图表筛选。")
                             FlowRowX {
                                 groups.forEach { g ->
                                     val idx = compare.indexOf(g)
@@ -330,9 +306,9 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                                 )
                         }
                     }
-                items(selected.filter { it.tags.contains(tag) }, key = { it.id }) {
-                    LedgerLine(it, edit = edit)
-                }
+                if (selected.isNotEmpty())
+                    item { Label("支出明细 · " + selected.size + " 笔", 16, bold = true) }
+                items(selected, key = { it.id }) { LedgerLine(it, edit = edit) }
             }
             if (tab == 2) {
                 val map = all.groupBy { it.date }.mapValues { t.spent(it.value) }

@@ -415,7 +415,13 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
 suspend fun Store.report(from: LocalDate, to: LocalDate, label: String, batchTime: Long? = null) {
     require(!to.isBefore(from))
     val b = book
-    val reply = ask("回顾", reviewVoice(b, label), reviewFacts(b, from, to, label), false)
+    val reply =
+        ask(
+            "回顾",
+            reviewVoice(b, label, to.toEpochDay() - from.toEpochDay() + 1),
+            reviewFacts(b, from, to, label),
+            false,
+        )
     val r =
         Report(
             from.toString(),

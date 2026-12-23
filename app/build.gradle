@@ -5,11 +5,10 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId 'dev.snaptally'
-        resValue 'string', 'shortcut_package', 'dev.snaptally'
         minSdk 28
         targetSdk 35
-        versionCode 7
-        versionName '1.0.4'
+        versionCode 8
+        versionName '1.0.5'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures { compose true; buildConfig true; resValues true }
@@ -20,7 +19,6 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
-            resValue 'string', 'shortcut_package', 'dev.snaptally.debug'
         }
         personal {
             initWith release

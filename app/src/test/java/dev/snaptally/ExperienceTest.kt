@@ -77,12 +77,35 @@ class ExperienceTest {
                 "周报",
             )
         assertTrue(repeated.contains("共 3 笔"))
-        assertFalse(repeated.contains("蓝牙耳机"))
+        assertTrue(repeated.contains("蓝牙耳机"))
+        assertTrue(repeated.contains("买菜"))
+        assertTrue(repeated.contains("平均每笔 88.00"))
+        assertTrue(repeated.contains("本期合计增加"))
         assertFalse(note.contains("1000.00"))
-        assertTrue(reviewVoice(b, "周报").contains("温柔搭子"))
-        assertTrue(reviewVoice(b.copy(persona = rationalVoice), "周报").contains("简洁理性"))
-        assertTrue(reviewVoice(b.copy(persona = playfulVoice), "月报").contains("活泼朋友"))
-        assertTrue(reviewVoice(b.copy(persona = "爱写诗的猫"), "年报").contains("爱写诗的猫"))
+        assertTrue(reviewVoice(b, "周报", 7).contains("温柔搭子"))
+        assertTrue(reviewVoice(b.copy(persona = rationalVoice), "周报", 7).contains("简洁理性"))
+        assertTrue(reviewVoice(b.copy(persona = playfulVoice), "月报", 30).contains("活泼朋友"))
+        assertTrue(reviewVoice(b.copy(persona = "爱写诗的猫"), "年报", 365).contains("爱写诗的猫"))
+    }
+
+    @Test
+    fun reviewDepthFollowsPeriodAndEvidence() {
+        val b = Book()
+        val prompts = listOf(1L, 7L, 31L, 365L).map { reviewVoice(b, "自定义回顾", it) }
+        assertEquals(4, prompts.distinct().size)
+        val day = LocalDate.of(2026, 4, 1)
+        val rows =
+            listOf(
+                Bill(amount = 1200, date = "2026-01-01"),
+                Bill(amount = 4500, date = "2026-02-01"),
+                Bill(amount = 3800, date = "2026-03-01"),
+                Bill(amount = 20000, kind = "收入", date = "2026-03-01"),
+            )
+        val facts = reviewFacts(b.copy(bills = rows), day.minusMonths(3), day.minusDays(1), "本季回顾")
+        assertTrue(facts.contains("2026-02 支出 45.00 最多"))
+        assertTrue(facts.contains("2026-01 支出 12.00 最少"))
+        assertTrue(facts.contains("差额 105.00"))
+        assertFalse(facts.contains("本期合计增加"))
     }
 
     @Test

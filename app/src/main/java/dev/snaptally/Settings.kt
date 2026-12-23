@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts as Contracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
@@ -41,6 +44,7 @@ fun Settings(start: String = "") {
             "模型管理" -> Models()
             "角色与记忆" -> Persona()
             "分类与偏好" -> Categories()
+            "主题设置" -> ThemeSettings()
             "记账币种" ->
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
@@ -94,17 +98,30 @@ fun Settings(start: String = "") {
                         Chip("角色与记忆") { mode = "角色与记忆" }
                     }
                     Panel {
-                        Label("纸上手账", 17, bold = true)
-                        FlowRowX {
-                            listOf("跟随系统", "浅色", "深色").forEachIndexed { i, n ->
-                                Chip(n, b.theme == i) { s.edit { it.copy(theme = i) } }
-                            }
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { mode = "主题设置" }
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label("主题设置", 16, bold = true, mod = Modifier.weight(1f))
+                            Cat(30)
+                            Spacer(Modifier.width(6.dp))
+                            Hint("纸上手账")
+                            Icon(Icons.Default.KeyboardArrowRight, null)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Label("启动时自动弹出键盘", mod = Modifier.weight(1f))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .toggleable(value = b.auto, role = Role.Switch) { v ->
+                                    s.edit { it.copy(auto = v) }
+                                }
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label("启动时自动弹出键盘", 16, bold = true, mod = Modifier.weight(1f))
                             Switch(
                                 b.auto,
-                                { v -> s.edit { it.copy(auto = v) } },
+                                onCheckedChange = null,
                                 colors =
                                     SwitchDefaults.colors(
                                         checkedThumbColor = p.paper,
@@ -115,7 +132,6 @@ fun Settings(start: String = "") {
                                     ),
                             )
                         }
-                        Hint("长按桌面图标，选择「快速记账」也能直接输入。")
                     }
                     Panel {
                         listOf(
@@ -142,6 +158,83 @@ fun Settings(start: String = "") {
                     Hint("SnapTally  ${BuildConfig.VERSION_NAME}   ·   数据保存在本机")
                     Spacer(Modifier.height(10.dp))
                 }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSettings() {
+    val b = book
+    val s = store
+    Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Panel {
+            Label("手账主题", 17, bold = true)
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(
+                    Modifier.weight(1f)
+                        .clip(round)
+                        .background(p.tile)
+                        .border(1.5.dp, p.accent, round)
+                        .padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Cat(84)
+                    Label("纸上手账", 16, p.ink, true)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.background(p.accent, pill)
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            null,
+                            tint = p.paper,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Label(" 默认主题", 12, p.paper, true)
+                    }
+                }
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(round).border(1.dp, p.edge, round),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(p.gold, p.green, p.accent).forEach {
+                            Box(Modifier.size(8.dp).background(it, CircleShape))
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Label("敬请期待", 14, p.sub)
+                }
+            }
+        }
+        Panel {
+            Label("深色模式", 17, bold = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("跟随系统", "浅色", "深色").forEachIndexed { i, name ->
+                    val chosen = i == b.theme
+                    Box(
+                        Modifier.weight(if (i == 0) 1.3f else 1f)
+                            .clip(pill)
+                            .background(if (chosen) p.accent else p.soft)
+                            .selectable(selected = chosen, role = Role.RadioButton) {
+                                s.edit { it.copy(theme = i) }
+                            }
+                            .heightIn(min = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Label(name, 14, if (chosen) p.paper else p.accent, chosen)
+                    }
+                }
+            }
         }
     }
 }

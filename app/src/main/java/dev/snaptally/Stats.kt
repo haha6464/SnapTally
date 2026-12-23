@@ -699,12 +699,12 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
             "阅读回顾",
             { reading = null },
             footer = {
-                FlowRowX {
-                    Chip("核对账单") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ReviewAction("核对账单") {
                         reading = null
                         selected = r
                     }
-                    Chip("重新分析") {
+                    ReviewAction("重新分析") {
                         reading = null
                         generate(r.from, r.to, r.title)
                     }
@@ -728,5 +728,20 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RowScope.ReviewAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.weight(1f)
+            .heightIn(min = 48.dp)
+            .clip(pill)
+            .background(p.soft)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Label(label, 14, p.accent, true)
     }
 }

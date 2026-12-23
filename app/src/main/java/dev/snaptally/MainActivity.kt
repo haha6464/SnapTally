@@ -1,6 +1,5 @@
 package dev.snaptally
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
@@ -33,7 +32,6 @@ import java.time.*
 import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
-    private var quick by mutableIntStateOf(0)
     private var entry by mutableIntStateOf(0)
 
     override fun onStart() {
@@ -44,7 +42,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (intent.action == "dev.snaptally.QUICK") quick++
         val s = (application as App).store
         setContent {
             val data by s.data.collectAsState()
@@ -75,7 +72,7 @@ class MainActivity : ComponentActivity() {
                         LocalStore provides s,
                         LocalTotals provides remember(b.bills) { Totals(b.bills) },
                     ) {
-                        Main(quick)
+                        Main()
                         ReviewReminder(entry)
                     }
                 }
@@ -85,11 +82,6 @@ class MainActivity : ComponentActivity() {
             s.ready.await()
             if (s.data.value != null) s.maintain()
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.action == "dev.snaptally.QUICK") quick++
     }
 }
 
@@ -316,6 +308,8 @@ fun Sheet(
 ) {
     val s = store
     val err by s.error.collectAsState()
+    // Size from the activity. Some dialog windows report space behind the navigation bar.
+    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * (if (compact) .70f else .82f)
     Dialog(
         onDismissRequest = close,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
@@ -323,12 +317,8 @@ fun Sheet(
         Surface(
             Modifier.padding(14.dp)
                 .widthIn(max = 490.dp)
-                .imePadding()
-                .then(
-                    if (compact)
-                        Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .70f)
-                    else Modifier
-                ),
+                .safeDrawingPadding()
+                .heightIn(max = maxHeight),
             shape = RoundedCornerShape(24.dp),
             color = p.paper,
         ) {
@@ -554,7 +544,7 @@ fun MonthBar(month: YearMonth, set: (YearMonth) -> Unit) {
 }
 
 @Composable
-fun Main(quick: Int) {
+fun Main() {
     val b = book
     val s = store
     val t = totals
@@ -572,7 +562,7 @@ fun Main(quick: Int) {
     val busy by s.busy.collectAsState()
     val quoting by s.quoting.collectAsState()
     val snack = remember { SnackbarHostState() }
-    val list = rememberLazyListState()
+    val list = key(month) { rememberLazyListState() }
     val lines =
         remember(b.bills, month) {
             b.bills
@@ -623,8 +613,8 @@ fun Main(quick: Int) {
         quote = ""
         keyboard?.hide()
     }
-    LaunchedEffect(quick) {
-        if (quick > 0 || b.auto) {
+    LaunchedEffect(Unit) {
+        if (b.auto) {
             open(0)
             delay(200)
             focus.requestFocus()
@@ -807,23 +797,29 @@ fun Main(quick: Int) {
                 }
             },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 17.dp)) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 17.dp)) {
+                if (page == 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "SnapTally",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontStyle = FontStyle.Italic,
+                            color = p.accent,
+                            fontSize = 23.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MonthBar(month) { target ->
+                            search = ""
+                            keyboard?.hide()
+                            month = target
+                        }
+                    }
+                }
                 when (page) {
                     0 ->
-                        LazyColumn(Modifier.fillMaxSize(), state = list) {
+                        LazyColumn(Modifier.fillMaxSize().testTag("ledgerList"), state = list) {
                             item {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "SnapTally",
-                                        fontFamily = FontFamily.Serif,
-                                        fontWeight = FontWeight.Bold,
-                                        fontStyle = FontStyle.Italic,
-                                        color = p.accent,
-                                        fontSize = 23.sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    MonthBar(month) { month = it }
-                                }
                                 Hero(
                                     t.spent(lines.filter { it.currency == b.currency }),
                                     t.earned(lines.filter { it.currency == b.currency }),

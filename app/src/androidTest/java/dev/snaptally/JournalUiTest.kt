@@ -50,7 +50,7 @@ class JournalUiTest {
                         LocalBook provides b!!,
                         LocalTotals provides remember(b!!.bills) { Totals(b!!.bills) },
                     ) {
-                        Main(0)
+                        Main()
                         ReviewReminder(entry)
                     }
                 }
@@ -151,7 +151,27 @@ class JournalUiTest {
         weekly.performClick()
         ui.onNodeWithText("阅读回顾").assertIsDisplayed()
         ui.waitUntil(3000) { fixture.book.reports.last().read }
-        ui.onNodeWithText("核对账单").performClick()
+        val check = ui.onNodeWithText("核对账单")
+        val analyze = ui.onNodeWithText("重新分析")
+        fun checkFooter() {
+            val first = check.assertIsDisplayed().getUnclippedBoundsInRoot()
+            val second = analyze.assertIsDisplayed().getUnclippedBoundsInRoot()
+            Assert.assertEquals(first.bottom, second.bottom)
+            Assert.assertTrue(
+                second.bottom.value < ui.activity.resources.configuration.screenHeightDp * .85f
+            )
+            ui.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performTouchInput {
+                swipeUp()
+            }
+            ui.waitForIdle()
+            Assert.assertEquals(first, check.getUnclippedBoundsInRoot())
+            Assert.assertEquals(second, analyze.getUnclippedBoundsInRoot())
+        }
+        checkFooter()
+        ui.onNodeWithContentDescription("关闭").performClick()
+        monthly.performClick()
+        checkFooter()
+        check.performTouchInput { click() }
         ui.onNodeWithText("相关账单").assertIsDisplayed()
     }
 
@@ -408,6 +428,62 @@ class JournalUiTest {
         ui.onNodeWithText("撤销").performClick()
         ui.waitUntil(3000) { fixture.book.bills.size == 2 }
         ui.onNodeWithText("¥ 50.00").assertIsDisplayed()
+    }
+
+    @Test
+    fun pinnedMonthSurvivesLongLedger() {
+        val month = YearMonth.now()
+        val bills =
+            (1..month.lengthOfMonth()).map { day ->
+                Bill(title = "第" + day + "天记录", date = month.atDay(day).toString(), amount = 100)
+            } +
+                Bill(
+                    title = "上个月的账单",
+                    date = month.minusMonths(1).atDay(1).toString(),
+                    amount = 6800,
+                )
+        runBlocking { fixture.change { it.copy(bills = bills) } }
+        ui.waitForIdle()
+        val title = ui.onNodeWithText("SnapTally")
+        val previous = ui.onNodeWithContentDescription("上月")
+        val start = title.getUnclippedBoundsInRoot()
+        val startArrow = previous.getUnclippedBoundsInRoot()
+        ui.onNodeWithTag("ledgerList").performScrollToIndex(month.lengthOfMonth() * 2)
+        ui.onNodeWithText(" | 第1天记录", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("本月支出").assertDoesNotExist()
+        Assert.assertEquals(start, title.assertIsDisplayed().getUnclippedBoundsInRoot())
+        Assert.assertEquals(startArrow, previous.assertIsDisplayed().getUnclippedBoundsInRoot())
+        previous.performTouchInput { click() }
+        ui.onNodeWithText("¥ 68.00").assertIsDisplayed()
+        ui.onNodeWithText(" | 上个月的账单", substring = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("下月").performClick()
+        ui.onNodeWithText("本月支出").assertIsDisplayed()
+    }
+
+    @Test
+    fun themeAndStartupPreferences() {
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("跟随系统").assertDoesNotExist()
+        val keyboard = ui.onNodeWithText("启动时自动弹出键盘")
+        keyboard.performScrollTo().performClick()
+        ui.waitUntil(4000) { fixture.book.auto }
+        ui.onNodeWithText("主题设置").performScrollTo().performClick()
+        ui.onNodeWithText("纸上手账").assertIsDisplayed()
+        ui.onNodeWithText("敬请期待").assertIsDisplayed()
+        ui.onNodeWithText("跟随系统").assertIsSelected()
+        for ((label, mode) in listOf("浅色" to 1, "深色" to 2, "跟随系统" to 0)) {
+            ui.onNodeWithText(label).performClick()
+            ui.waitUntil(4000) { fixture.book.theme == mode }
+            ui.onNodeWithText(label).assertIsSelected()
+        }
+        ui.onNodeWithContentDescription("返回").performClick()
+        keyboard.performScrollTo().assertIsOn()
+        Assert.assertTrue(
+            ui.activity
+                .getSystemService(android.content.pm.ShortcutManager::class.java)
+                .manifestShortcuts
+                .isEmpty()
+        )
     }
 
     @Test

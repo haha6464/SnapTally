@@ -52,6 +52,8 @@ data class Bill(
     val batch: String = "",
     val source: String = "",
     val originalInput: String = "",
+    val currency: String = "CNY",
+    val conversion: Conversion? = null,
 ) {
     val group
         get() = cat.substringBefore("/")
@@ -74,6 +76,8 @@ data class Job(
     val id: String = uid(),
     val topic: String = "",
     val error: String = "",
+    val currency: String = "CNY",
+    val autoConvert: Boolean = false,
 )
 
 data class Model(
@@ -91,6 +95,10 @@ data class Report(
     val title: String = "",
     val text: String = "",
     val stale: Boolean = false,
+    val currency: String = "CNY",
+    val id: String = "",
+    val read: Boolean = true,
+    val notified: Boolean = true,
 )
 
 data class Book(
@@ -122,12 +130,14 @@ data class Book(
     val suggestion: CategoryIdea? = null,
     val lastSuggested: Long = 0,
     val declined: Set<String> = emptySet(),
+    val currency: String = "CNY",
+    val autoConvert: Boolean = false,
 ) {
     fun active() = cats.filterNot { it in off }
 
     fun updateBills(list: List<Bill>, affected: List<Bill> = bills + list): Book {
         val refs = affected.map { it.link }.filter { it.isNotEmpty() }.toSet()
-        val dates = (affected + bills.filter { it.id in refs }).map { it.date }
+        val changed = affected + bills.filter { it.id in refs }
         return copy(
             bills = list,
             suggestion =
@@ -136,7 +146,9 @@ data class Book(
                 },
             reports =
                 reports.map { r ->
-                    if (dates.any { it in r.from..r.to }) r.copy(stale = true) else r
+                    if (changed.any { it.currency == r.currency && it.date in r.from..r.to })
+                        r.copy(stale = true)
+                    else r
                 },
         )
     }
@@ -147,7 +159,10 @@ data class Book(
         require(b.amount > 0 && b.due in 0..b.amount && (b.kind == "支出" || b.due == 0L)) {
             "请核对金额和垫款"
         }
-        val parent = rest.find { it.id == b.link }
+        require(b.currency in currencies && (old == null || old.currency == b.currency)) {
+            "请核对记账币种"
+        }
+        val parent = rest.find { it.id == b.link && it.currency == b.currency }
         val totals = Totals(rest)
         if (b.kind == "收回" || b.kind == "退款") {
             require(
@@ -313,7 +328,12 @@ fun validateProposal(raw: String, rows: List<Bill>) {
     }
 }
 
-fun local(book: Book, input: String, at: LocalDateTime): List<Bill>? {
+internal fun parseLocal(
+    book: Book,
+    input: String,
+    at: LocalDateTime,
+    explicit: Boolean,
+): List<Bill>? {
     val s = input.trim().replace("￥", "").replace("¥", "").replace("。", "")
     if (question.containsMatchIn(s)) return null
     var date = at.toLocalDate()
@@ -323,6 +343,7 @@ fun local(book: Book, input: String, at: LocalDateTime): List<Bill>? {
             book,
             Bill(
                 title = name.trim(),
+                currency = book.currency,
                 originalInput = input,
                 amount = amount,
                 kind = kind,
@@ -364,7 +385,7 @@ fun local(book: Book, input: String, at: LocalDateTime): List<Bill>? {
         val t = Totals(book.bills)
         val a = cents(p) ?: return null
         val parent =
-            book.bills.singleOrNull { if (refund) t.cost(it) == a else t.due(it) == a }
+            book.currentBills.singleOrNull { if (refund) t.cost(it) == a else t.due(it) == a }
                 ?: return null
         return listOf(item(n, p, if (refund) "退款" else "收回").copy(link = parent.id))
     }
@@ -378,6 +399,7 @@ fun local(book: Book, input: String, at: LocalDateTime): List<Bill>? {
                 text = text.removePrefix(k)
             }
         }
+        if (explicit && cents(text) != null) text = "消费" + text
         val m =
             Regex(
                     """([^\d]{1,24}?)\s*(?:花了|花|支出|付款|实付)?\s*(\d+(?:\.\d{1,2})?|[一二三四五六七八九十百]+几|几块)元?块?"""
@@ -398,7 +420,13 @@ fun local(book: Book, input: String, at: LocalDateTime): List<Bill>? {
                 else -> "支出"
             }
         val b = item(name, p, kind)
-        if (b.cat == "其他/其他" && book.rules[norm(name)] == null) return null
+        if (
+            b.cat == "其他/其他" &&
+                book.rules[norm(name)] == null &&
+                !(explicit &&
+                    (name.trim() in setOf("花", "花了", "消费", "消费了", "花费", "付款", "支付", "支出", "支付了")))
+        )
+            return null
         if (b.amount == 0L && !p.contains("几")) return null
         result += b
     }

@@ -182,7 +182,10 @@ private fun readExport(data: ByteArray, book: Book, reviewed: List<String>?): Li
     require(reviewed == null || reviewed.size == rows.size - 1) { "分类数量与账单不符" }
     val enabled = book.active().toSet()
     val seen =
-        book.bills.map { listOf(it.date, it.time, it.amount.toString(), it.kind) }.toMutableSet()
+        book.bills
+            .filter { it.currency == "CNY" }
+            .map { listOf(it.date, it.time, it.amount.toString(), it.kind) }
+            .toMutableSet()
     return rows
         .drop(1)
         .mapIndexed { i, r ->

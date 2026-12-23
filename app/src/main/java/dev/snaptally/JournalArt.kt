@@ -74,7 +74,7 @@ fun CategoryStamp(path: String) {
 
 @Composable
 fun Stamp(name: String, index: Int) {
-    val tone = colors[Math.floorMod(index, colors.size)]
+    val tone = p.palette[Math.floorMod(index, colors.size)]
     val ink = lerp(tone, p.ink, if (p.dark) .62f else .4f)
     val glyph = stamps.getValue(name)
     Box(
@@ -115,7 +115,7 @@ fun DayHeader(day: String, rows: List<Bill>, hidden: Boolean) {
         Modifier.padding(top = 13.dp)
             .fillMaxWidth()
             .background(
-                lerp(p.card, p.soft, .58f),
+                lerp(p.card, p.soft, if (p.dark) .93f else .58f),
                 RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             )
             .padding(horizontal = 14.dp, vertical = 11.dp),
@@ -126,10 +126,11 @@ fun DayHeader(day: String, rows: List<Bill>, hidden: Boolean) {
         Label(title, 15, p.accent, true)
         Spacer(Modifier.width(7.dp))
         Label(stamp, 12, p.sub, mod = Modifier.weight(1f))
-        if (!hidden) {
-            val income = totals.earned(rows)
+        val entries = rows.filter { it.currency == book.currency }
+        if (!hidden && entries.isNotEmpty()) {
+            val income = totals.earned(entries)
             Column(horizontalAlignment = Alignment.End) {
-                Label("支出 " + totals.spent(rows).money(), 13, p.sub, true)
+                Label("支出 " + totals.spent(entries).money(), 13, p.sub, true)
                 if (income > 0) Label("收入 " + income.money(), 12, p.green)
             }
         }

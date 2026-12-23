@@ -111,14 +111,29 @@ suspend fun Store.ask(
 }
 
 fun Bill.detail() =
-    listOf(id, date, time, kind, title, amount.money(false), cat, tags, due.money(false), link)
+    listOf(
+        id,
+        date,
+        time,
+        kind,
+        title,
+        amount.money(false),
+        cat,
+        tags,
+        due.money(false),
+        link,
+        currency,
+    )
 
 fun summary(book: Book, from: LocalDate, to: LocalDate): String {
-    val list = book.bills.filter { it.date in from.toString()..to.toString() && it.amount > 0 }
+    val list =
+        book.currentBills.filter { it.date in from.toString()..to.toString() && it.amount > 0 }
     val t = Totals(book.bills)
     val cats =
         list.filter { it.kind == "支出" }.groupBy { it.cat }.mapValues { t.spent(it.value).money() }
-    return "$from 至 $to 收入 " +
+    return "$from 至 $to 币种 " +
+        book.currency +
+        " 收入 " +
         t.earned(list).money() +
         " 个人消费 " +
         t.spent(list).money() +
@@ -131,7 +146,7 @@ fun answerLocal(b: Book, text: String): Msg? {
     val t = Totals(b.bills)
     val month =
         YearMonth.now().minusMonths(if (text.contains("上月") || text.contains("上个月")) 1 else 0)
-    val l = b.bills.filter { it.date.startsWith(month.toString()) }
+    val l = b.currentBills.filter { it.date.startsWith(month.toString()) }
     if (Regex("""(上月|上个月|本月|这个月)最贵的[三3]笔餐饮[消费？?]*""").matches(text)) {
         val top =
             l.filter { it.group == "餐饮食品" && t.cost(it) > 0 }
@@ -150,21 +165,30 @@ fun answerLocal(b: Book, text: String): Msg? {
         val row = b.bills.find { it.id == id }
         return Msg(
             if (row == null) "该记录不存在或已删除。"
-            else row.title + "那笔是 " + row.date + "，个人支出 ¥" + t.cost(row).money(),
+            else
+                row.title +
+                    "那笔是 " +
+                    row.date +
+                    "，个人支出 " +
+                    symbol(row.currency) +
+                    t.cost(row).money(),
             topic = b.topic,
         )
     }
     if (Regex("(今天|上月|上个月|本月|这个月|这周)(一共|总共)?(花了多少|支出多少|花了多少钱)[？?]*").matches(text)) {
         val values =
             when {
-                text.startsWith("今天") -> b.bills.filter { it.date == now.toString() }
+                text.startsWith("今天") -> b.currentBills.filter { it.date == now.toString() }
                 text.startsWith("这周") ->
-                    b.bills.filter {
+                    b.currentBills.filter {
                         it.date in now.with(DayOfWeek.MONDAY).toString()..now.toString()
                     }
                 else -> l
             }
-        return Msg("这段时间个人支出合计 ¥" + t.spent(values).money() + "。", topic = b.topic)
+        return Msg(
+            "这段时间个人支出合计 " + symbol(b.currency) + t.spent(values).money() + "。",
+            topic = b.topic,
+        )
     }
     return null
 }
@@ -252,15 +276,15 @@ suspend fun Store.categorize(
 }
 
 suspend fun Store.resolve(j: Job): (Book) -> Book {
-    val b = book
+    val b = book.copy(currency = j.currency)
     val today = LocalDateTime.parse(j.at).toLocalDate()
     val input = "当前时间 " + j.at + "\n旧上下文（严禁重复记账）" + context(b, j) + "\n仅处理新输入：" + j.text
     val same = b.model("记账") == b.model("分类")
     val day = LocalDate.now()
     val gaps = if (b.canSuggest(day)) mutableMapOf<String, JSONObject>() else null
     val prompt =
-        """判断新输入意图。只返回JSON，格式 {"intent":"chat或query或record","rows":[{"title":"短名称","kind":"支出或收入或划转或收回或退款","yuan":"实付数字或空串","due":"应收数字","date":"yyyy-MM-dd","cat":"分类路径","tags":"标签","parent":"关联原账id或本次支出序号从0起"}],"from":"查询起日","to":"查询止日","filter":"查询分类关键词或空","reply":"简短聊天回复","remember":"稳定的新偏好或长期目标，没有留空","replace":"过时的旧记忆原文"}。
-只有新发生或明确要求记录的交易可record。聊天、引用、假设、咨询、未来计划和疑问不可入账。查询账本用query。一次多笔分开，原价优惠只计实付。金额不确定留空。代付或报销due为他人承担部分，朋友还款、报销入账为收回，绝不是收入。本人账户转账是划转。不得杜撰金额或已保存状态。人设仅用于表达。""" +
+        """判断新输入意图。只返回JSON，格式 {"intent":"chat或query或record","rows":[{"title":"短名称","kind":"支出或收入或划转或收回或退款","yuan":"原币实付数字或空串","currency":"原币ISO三字码","due":"应收数字","date":"yyyy-MM-dd","cat":"分类路径","tags":"标签","parent":"关联原账id或本次支出序号从0起"}],"from":"查询起日","to":"查询止日","filter":"查询分类关键词或空","reply":"简短聊天回复","remember":"稳定的新偏好或长期目标，没有留空","replace":"过时的旧记忆原文"}。
+只有新发生或明确要求记录的交易可record。聊天、引用、假设、咨询、未来计划和疑问不可入账。查询账本用query。一次多笔分开，原价优惠只计实付。金额不确定留空。未标币种默认 ${j.currency}。保留每笔输入币种和原金额，禁止换算或猜测汇率。代付或报销due为他人承担部分，朋友还款、报销入账为收回，绝不是收入。本人账户转账是划转。不得杜撰金额或已保存状态。人设仅用于表达。""" +
             (if (same)
                 categoryPrompt + "分类候选 " + b.active() + (if (gaps != null) ideaPrompt else "")
             else "") +
@@ -291,6 +315,7 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
             val kind = r.getString("kind")
             require(kind in types)
             val amount = cents(r.optString("yuan")) ?: 0L
+            val currency = currencyFor(j.text, amount, r.optString("currency"), j.currency)
             val due = cents(r.optString("due")) ?: 0L
             val rawParent = r.optString("parent")
             val parent =
@@ -299,7 +324,8 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
                         ?: b.bills.find { it.id == rawParent }?.id
                         ?: b.bills
                             .singleOrNull {
-                                amount > 0 &&
+                                it.currency == currency &&
+                                    amount > 0 &&
                                     (if (kind == "收回") t.due(it) else t.cost(it)) == amount
                             }
                             ?.id
@@ -311,6 +337,7 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
                 Bill(
                     title = r.getString("title").take(64),
                     originalInput = j.text,
+                    currency = currency,
                     kind = kind,
                     amount = amount,
                     date = day.toString(),
@@ -326,6 +353,7 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
         }
         validateProposal(j.text, rows)
         if (!same) rows = categorize(rows, gaps).toMutableList()
+        rows = priceRows(rows, j).toMutableList()
         if (rows.any { it.amount == 0L }) reply = "有金额待补充，已留在账单里。"
     } else if (intent == "query") {
         val from =
@@ -333,7 +361,8 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
                 .getOrDefault(today.withDayOfMonth(1))
         val to = runCatching { LocalDate.parse(obj.optString("to")) }.getOrDefault(today)
         val filter = obj.optString("filter").trim()
-        val list = b.bills.filter { it.amount > 0 && it.date in from.toString()..to.toString() }
+        val list =
+            b.currentBills.filter { it.amount > 0 && it.date in from.toString()..to.toString() }
         val selected = list.filter { norm(it.cat + it.tags + it.title).contains(norm(filter)) }
         val t = Totals(b.bills)
         val top = selected.sortedByDescending { t.cost(it) }.take(35)
@@ -387,7 +416,7 @@ suspend fun Store.report(from: LocalDate, to: LocalDate, label: String) {
     require(!to.isBefore(from))
     val b = book
     val total = Totals(b.bills)
-    val rows = b.bills.filter { it.date in from.toString()..to.toString() && it.amount > 0 }
+    val rows = b.currentBills.filter { it.date in from.toString()..to.toString() && it.amount > 0 }
     val prev =
         when (label) {
             "年报" -> from.minusYears(1)
@@ -397,7 +426,7 @@ suspend fun Store.report(from: LocalDate, to: LocalDate, label: String) {
     val reply =
         ask(
             "回顾",
-            "生成简明中文收支回顾，根据变化动态突出重点。先给出结论，再解释分类结构、异常或习惯。只用提供的数据，样本不是全量，不推断充值消耗量。纯文本。" +
+            "生成简明中文收支回顾，根据变化动态突出重点。先给出结论，再解释分类结构、异常或习惯。只用提供的数据，样本不是全量，不推断充值消耗量。使用提供的币种。首句总结，分短段。用 **双星号** 标出一至两句关键发现，其余纯文本。" +
                 persona(b, "消费回顾"),
             summary(b, from, to) +
                 "\n上期：" +
@@ -408,12 +437,26 @@ suspend fun Store.report(from: LocalDate, to: LocalDate, label: String) {
                 ),
             false,
         )
-    val r = Report(from.toString(), to.toString(), label, reply)
+    val r =
+        Report(
+            from.toString(),
+            to.toString(),
+            label,
+            reply,
+            currency = b.currency,
+            id = uid(),
+            read = false,
+            notified = false,
+        )
     change { now ->
         now.copy(
             reports =
-                listOf(r.copy(stale = b.bills != now.bills)) +
-                    now.reports.filterNot { it.from == r.from && it.to == r.to }
+                listOf(
+                    r.copy(stale = b.currentBills != now.bills.filter { it.currency == b.currency })
+                ) +
+                    now.reports.filterNot {
+                        it.currency == r.currency && it.from == r.from && it.to == r.to
+                    }
         )
     }
 }

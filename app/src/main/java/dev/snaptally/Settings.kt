@@ -41,6 +41,44 @@ fun Settings(start: String = "") {
             "模型管理" -> Models()
             "角色与记忆" -> Persona()
             "分类与偏好" -> Categories()
+            "记账币种" ->
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Panel {
+                        val options = currencies.mapValues { (k, v) -> "$v · $k" }
+                        Select("记账币种", options.getValue(b.currency), options.values.toList()) {
+                            label ->
+                            val code = options.entries.first { it.value == label }.key
+                            s.edit { it.copy(currency = code) }
+                        }
+                        Hint("未标币种的金额按当前币种记录。切换后，首页合计、统计和新回顾只计算当前币种，旧账金额不变。")
+                    }
+                    Panel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Label("自动换算成记账币种", 16, bold = true, mod = Modifier.weight(1f))
+                            Switch(
+                                b.autoConvert,
+                                { v -> s.edit { it.copy(autoConvert = v) } },
+                                colors =
+                                    SwitchDefaults.colors(
+                                        checkedThumbColor = p.paper,
+                                        checkedTrackColor = p.accent,
+                                        uncheckedTrackColor = p.soft,
+                                        uncheckedThumbColor = p.sub,
+                                        uncheckedBorderColor = p.edge,
+                                    ),
+                            )
+                        }
+                        Hint(
+                            if (b.autoConvert)
+                                "例如输入「午饭40港币」，会按最新公布的参考汇率折算为 " + b.currency + "。原金额和报价日期可在详情中查看。"
+                            else "例如输入「午饭40港币」，会保留 40 HKD，单独统计。支持币种名称或三字代码。"
+                        )
+                        Hint("开启后从欧洲央行下载每日参考汇率表，不发送账单。报价非实时成交价，获取失败时保留原币。")
+                    }
+                }
             else ->
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
@@ -83,6 +121,7 @@ fun Settings(start: String = "") {
                         listOf(
                                 "模型管理" to
                                     if (b.models.any { s.configured(it) }) "已配置" else "等待 API Key",
+                                "记账币种" to b.currency,
                                 "分类与偏好" to (b.active().size.toString() + " 个子类"),
                                 "旧账导入" to "咔皮 / 已分类账单",
                                 "备份与恢复" to b.backed.ifBlank { "本地加密" },
@@ -142,7 +181,9 @@ fun Persona() {
             }
             Field(prompt, "角色设定与说话习惯") { prompt = it.take(800) }
             Field(receipt, "本地记账回复 · 可用 {项目} 和 {金额}") { receipt = it.take(42) }
-            Hint("预览  " + receipt.replace("{项目}", "午饭").replace("{金额}", "¥18.00"))
+            Hint(
+                "预览  " + receipt.replace("{项目}", "午饭").replace("{金额}", symbol(b.currency) + "18.00")
+            )
             Action("保存人设") {
                 s.edit {
                     it.copy(
@@ -455,7 +496,7 @@ fun Migration() {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item {
             Panel {
-                Hint("选择咔皮 XLSX 或已分类的 .stledger 文件。原始备注和原分类会一并保留。")
+                Hint("选择咔皮 XLSX 或已分类的 .stledger 文件。按人民币导入，保留原始备注和原分类。")
                 if (!waiting) Action("选择导出文件") { launch.launch(arrayOf("*/*")) }
                 if (status != "") Hint(status)
                 if (waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -645,8 +686,9 @@ fun Backup() {
             Hint(
                 "备份共 " +
                     n.bills.size +
-                    " 笔，支出 ¥" +
-                    Totals(n.bills).spent(n.bills).money() +
+                    " 笔，支出 " +
+                    symbol(n.currency) +
+                    Totals(n.bills).spent(n.currentBills).money() +
                     "。将替换当前 " +
                     b.bills.size +
                     " 笔账单及设置，需重新配置密钥和自动备份。"

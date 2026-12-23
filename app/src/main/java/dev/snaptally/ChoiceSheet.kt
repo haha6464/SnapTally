@@ -18,7 +18,14 @@ fun originalChoices(links: List<Bill>): Map<String, Bill> {
     val choices = linkedMapOf<String, Bill>()
     for (bill in links) {
         val base =
-            bill.date + " " + bill.time.take(5) + " · " + bill.title + " · ¥" + bill.amount.money()
+            bill.date +
+                " " +
+                bill.time.take(5) +
+                " · " +
+                bill.title +
+                " · " +
+                symbol(bill.currency) +
+                bill.amount.money()
         var name = base
         var index = 1
         while (name in choices) name = base + "（" + (++index) + "）"

@@ -17,6 +17,7 @@ import org.junit.runner.RunWith
 class JournalUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private lateinit var fixture: Store
+    private var entry by mutableIntStateOf(1)
     private val filename = "ui-" + uid() + ".db"
 
     @Before
@@ -50,6 +51,7 @@ class JournalUiTest {
                         LocalTotals provides remember(b!!.bills) { Totals(b!!.bills) },
                     ) {
                         Main(0)
+                        ReviewReminder(entry)
                     }
                 }
             }
@@ -63,6 +65,103 @@ class JournalUiTest {
         fixture.close()
         ctx.deleteDatabase(filename)
         ctx.deleteSharedPreferences(filename)
+    }
+
+    @Test
+    fun incomeAndReviewShortcuts() {
+        val day = LocalDate.now()
+        val report =
+            Report(
+                day.toString(),
+                day.toString(),
+                "当日回顾",
+                "今天支出 50.00 元，收入 200 元。\n**餐饮支出下降 15%。** 数字服务是本日最大的开支。",
+                id = uid(),
+                read = false,
+                notified = false,
+            )
+        runBlocking {
+            fixture.change {
+                it.copy(
+                    theme = 2,
+                    bills =
+                        it.bills + Bill(title = "测试薪水", kind = "收入", cat = "收入/工资", amount = 20000),
+                    reports = listOf(report),
+                )
+            }
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText("账单详情").assertIsDisplayed()
+        ui.onNodeWithText("保存").assertIsDisplayed()
+        ui.onNodeWithText("个人承担", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("保存").assertIsDisplayed()
+        ui.onNodeWithContentDescription("关闭").performClick()
+        ui.onNodeWithText("本月支出").performClick()
+        ui.onNodeWithText("支出构成").assertIsDisplayed()
+        ui.onNode(hasText("收入") and isSelectable()).performClick()
+        ui.onNodeWithText("收入构成").assertIsDisplayed()
+        ui.onNodeWithText("工资", substring = true).performClick()
+        ui.onNodeWithText("测试薪水").assertIsDisplayed()
+        ui.onNodeWithText("回顾").performScrollTo().performClick()
+        ui.onNodeWithText("当日").performClick()
+        ui.onNode(hasText(day.toString()) and hasText("自定义")).assertExists()
+        ui.onNodeWithText("本季").performClick()
+        ui.onNodeWithText(ranges(day).getValue("本季").toString() + " — " + day).assertExists()
+        ui.onNodeWithText("核对账单").performScrollTo()
+        ui.waitUntil(4500) { fixture.book.reports.first().read }
+        ui.onNodeWithText("账单").performClick()
+        ui.runOnIdle { entry++ }
+        ui.onNodeWithText("新的回顾已写好").assertDoesNotExist()
+    }
+
+    @Test
+    fun reviewReminderIsOneTime() {
+        val report =
+            Report(
+                "2025-11-01",
+                "2025-11-30",
+                "月报",
+                "本月支出 50 元。",
+                id = uid(),
+                read = false,
+                notified = false,
+            )
+        runBlocking { fixture.change { it.copy(reports = listOf(report)) } }
+        ui.waitForIdle()
+        ui.onNodeWithText("新的回顾已写好").assertDoesNotExist()
+        ui.runOnIdle { entry++ }
+        ui.onNodeWithText("新的回顾已写好").assertIsDisplayed()
+        ui.onNodeWithText("稍后在统计中查看").performClick()
+        ui.waitUntil(3000) { fixture.book.reports.first().notified }
+        ui.runOnIdle { entry++ }
+        ui.onNodeWithText("新的回顾已写好").assertDoesNotExist()
+        Assert.assertFalse(fixture.book.reports.first().read)
+    }
+
+    @Test
+    fun switchLedgerUnit() {
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("记账币种").performScrollTo().performClick()
+        ui.onNodeWithText("人民币 · CNY").performClick()
+        ui.onNode(hasText("港币 · HKD") and isSelectable()).performClick()
+        ui.waitUntil(3000) { fixture.book.currency == "HKD" }
+        ui.onNodeWithText("账单").performClick()
+        ui.onNodeWithText("HK$ 0.00").assertExists()
+        runBlocking { fixture.send("午饭40港币").join() }
+        ui.onNodeWithText("HK$ 40.00").assertExists()
+        Assert.assertEquals(2, fixture.book.bills.count { it.currency == "CNY" })
+    }
+
+    @Test
+    fun unavailableRateKeepsForeignUnit() {
+        val row = Bill(amount = 4000, currency = "HKD")
+        val rows = runBlocking {
+            fixture.priceRows(listOf(row), Job(autoConvert = true)) { throw java.io.IOException() }
+        }
+        Assert.assertEquals(listOf(row), rows)
+        Assert.assertTrue(fixture.error.value.contains("保留原币"))
+        Assert.assertEquals(0, fixture.quoting.value)
     }
 
     @Test

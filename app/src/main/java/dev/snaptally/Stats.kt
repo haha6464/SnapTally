@@ -7,6 +7,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import java.time.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 private fun CalendarSwipe(
@@ -68,6 +70,7 @@ private fun CalendarSwipe(
 @Composable
 fun Plot(series: List<List<Long>>, captions: List<String>) {
     val c = p
+    val colors = c.palette
     Canvas(Modifier.fillMaxWidth().height(136.dp).padding(vertical = 6.dp, horizontal = 3.dp)) {
         val max = series.flatten().maxOrNull()?.coerceAtLeast(1L) ?: 1L
         repeat(4) {
@@ -98,7 +101,7 @@ fun StatBar(label: String, value: Long, max: Long, index: Int, click: () -> Unit
     Column(Modifier.fillMaxWidth().clickable(onClick = click).padding(vertical = 7.dp)) {
         Row {
             Label(label, mod = Modifier.weight(1f), lines = 1)
-            Label("¥ " + value.money(), bold = true)
+            Label(symbol(book.currency) + " " + value.money(), bold = true)
         }
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth().height(9.dp).background(p.soft, pill)) {
@@ -106,8 +109,36 @@ fun StatBar(label: String, value: Long, max: Long, index: Int, click: () -> Unit
                 Box(
                     Modifier.fillMaxWidth((value.toFloat() / max.coerceAtLeast(1)).coerceIn(0f, 1f))
                         .fillMaxHeight()
-                        .background(colors[index % colors.size], pill)
+                        .background(p.palette[index % colors.size], pill)
                 )
+        }
+    }
+}
+
+@Composable
+private fun CompositionSwitch(income: Boolean, set: (Boolean) -> Unit) {
+    val offset by
+        androidx.compose.animation.core.animateDpAsState(if (income) 58.dp else 0.dp, label = "收支")
+    Box(Modifier.clip(pill).background(p.soft).padding(3.dp)) {
+        Box(Modifier.offset(x = offset).size(58.dp, 40.dp).background(p.accent, pill))
+        Row {
+            listOf("支出", "收入").forEachIndexed { i, title ->
+                val selected = income == (i == 1)
+                Box(
+                    Modifier.size(58.dp, 40.dp)
+                        .then(
+                            Modifier.selectable(
+                                selected = selected,
+                                role = androidx.compose.ui.semantics.Role.Tab,
+                            ) {
+                                set(i == 1)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Label(title, 14, if (selected) p.paper else p.ink, true)
+                }
+            }
         }
     }
 }
@@ -126,22 +157,33 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
         remember(month) {
             mutableStateOf(if (month == YearMonth.now()) LocalDate.now() else month.atDay(1))
         }
-    val groups = remember(t, month) { t.comparisonGroups(month) }
+    val colors = p.palette
+    var showIncome by rememberSaveable { mutableStateOf(false) }
+    var source by remember(month, b.currency, showIncome) { mutableStateOf("") }
+    val groups = remember(t, month, b.currency) { Totals(b.currentBills).comparisonGroups(month) }
     var showComparison by rememberSaveable { mutableStateOf(false) }
     var compare by remember(groups) { mutableStateOf(groups.take(2)) }
-    val all = b.bills.filter { it.amount > 0 }
+    val all = b.currentBills.filter { it.amount > 0 }
     val rows = all.filter { it.date.startsWith(month.toString()) }
     val spent = t.spent(rows)
     val income = t.earned(rows)
     val expense = rows.filter { t.cost(it) > 0 }
     val monthLabel = if (month == YearMonth.now()) "本月" else month.monthValue.toString() + " 月"
     val previous = t.spent(all.filter { it.date.startsWith(month.minusMonths(1).toString()) })
+    val lastIncome = t.earned(all.filter { it.date.startsWith(month.minusMonths(1).toString()) })
+    val prior = if (showIncome) lastIncome else previous
     val cats =
         expense
             .groupBy { it.group }
             .mapValues { t.spent(it.value) }
             .toList()
             .sortedByDescending { it.second }
+    val deposits = rows.filter { t.income(it) > 0 }.groupBy { it.sub }
+    val composition =
+        if (showIncome)
+            deposits.mapValues { t.earned(it.value) }.toList().sortedByDescending { it.second }
+        else cats
+    val total = if (showIncome) income else spent
     val list = rememberLazyListState()
     LaunchedEffect(expense, group, filter) {
         if (expense.none { it.group == group }) group = ""
@@ -194,31 +236,47 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                 item {
                     Panel {
                         Hint(
-                            "上月 ¥" +
-                                previous.money() +
+                            "上月" +
+                                (if (showIncome) "收入 " else "支出 ") +
+                                symbol(b.currency) +
+                                prior.money() +
                                 "    环比 " +
-                                if (previous > 0)
-                                    "%.1f%%".format((spent - previous) * 100.0 / previous)
+                                if (prior > 0) "%.1f%%".format((total - prior) * 100.0 / prior)
                                 else "暂无对比"
                         )
-                        Label("支出构成", 17, bold = true)
-                        if (cats.isEmpty()) Hint("有支出后，这里会显示分类占比。")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Label(
+                                if (showIncome) "收入构成" else "支出构成",
+                                17,
+                                bold = true,
+                                mod = Modifier.weight(1f),
+                            )
+                            CompositionSwitch(showIncome) { showIncome = it }
+                        }
+                        if (composition.isEmpty())
+                            Hint(if (showIncome) "有收入后，这里会显示各项来源占比。" else "有支出后，这里会显示分类占比。")
                         else {
-                            Row(Modifier.fillMaxWidth().height(16.dp).clip(pill)) {
-                                cats.forEachIndexed { i, v ->
-                                    Box(
-                                        Modifier.weight(v.second.toFloat())
-                                            .fillMaxHeight()
-                                            .background(colors[i % colors.size])
-                                    )
+                            if (composition.size > 1)
+                                Row(Modifier.fillMaxWidth().height(16.dp).clip(pill)) {
+                                    composition.forEachIndexed { i, v ->
+                                        Box(
+                                            Modifier.weight(v.second.toFloat())
+                                                .fillMaxHeight()
+                                                .background(colors[i % colors.size])
+                                        )
+                                    }
                                 }
-                            }
-                            cats.forEachIndexed { i, (name, v) ->
-                                StatBar(name + "  %.1f%%".format(v * 100.0 / spent), v, spent, i) {
-                                    tab = 1
-                                    filter = ""
-                                    group = name
+                            composition.forEachIndexed { i, (name, v) ->
+                                StatBar(name + "  %.1f%%".format(v * 100.0 / total), v, total, i) {
+                                    if (showIncome) source = if (source == name) "" else name
+                                    else {
+                                        tab = 1
+                                        filter = ""
+                                        group = name
+                                    }
                                 }
+                                if (showIncome && source == name)
+                                    deposits[name]?.forEach { BillRow(it, edit = edit) }
                             }
                         }
                     }
@@ -248,7 +306,11 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                                 Chip(group, filter.isBlank()) { filter = "" }
                                 if (filter.isNotBlank()) Chip("$filter ×", true) { filter = "" }
                             }
-                        Label("个人支出 ¥" + t.spent(selected).money(), 19, bold = true)
+                        Label(
+                            "个人支出 " + symbol(b.currency) + t.spent(selected).money(),
+                            19,
+                            bold = true,
+                        )
                         if (expense.isEmpty()) Hint("这个月还没有个人支出")
                         if (selected.isNotEmpty() && filter.isBlank()) {
                             Hint(if (group.isEmpty()) "点一级分类查看子类和对应明细" else "点子类进一步筛选明细")
@@ -374,7 +436,7 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                                         }
                                     }
                                 }
-                                Hint("横向为 1–31 日，颜色越深支出越多。点月份查看。")
+                                Hint("横向为 1–31 日，颜色越明显支出越多。点月份查看。")
                             } else {
                                 val offset = displayMonth.atDay(1).dayOfWeek.value - 1
                                 Row {
@@ -406,7 +468,9 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                                                             else
                                                                 p.gold.copy(
                                                                     alpha =
-                                                                        .08f + .77f * value / max
+                                                                        .08f +
+                                                                            (if (p.dark) .30f
+                                                                            else .77f) * value / max
                                                                 )
                                                         )
                                                         .clickable { pick = date }
@@ -430,9 +494,11 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                                     }
                                 }
                                 Hint(
-                                    "日历按元显示 · " +
+                                    (if (b.currency == "CNY") "日历按元显示 · "
+                                    else "日历按 " + b.currency + " 显示 · ") +
                                         pick +
-                                        " 支出 ¥" +
+                                        " 支出 " +
+                                        symbol(b.currency) +
                                         (map[pick.toString()] ?: 0L).money()
                                 )
                             }
@@ -501,7 +567,8 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                         Label("累计消费 · 去年同期", 17, bold = true)
                         Cumulative(month, expense)
                         Hint(
-                            "去年同月 ¥" +
+                            "去年同月 " +
+                                symbol(b.currency) +
                                 t.spent(
                                         all.filter {
                                             it.date.startsWith(month.minusYears(1).toString())
@@ -535,7 +602,12 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                     items(ranks) { (name, setRows) ->
                         Panel {
                             Label(name, 16, bold = true)
-                            Hint(setRows.size.toString() + " 次 · ¥" + t.spent(setRows).money())
+                            Hint(
+                                setRows.size.toString() +
+                                    " 次 · " +
+                                    symbol(b.currency) +
+                                    t.spent(setRows).money()
+                            )
                             TextButton({ edit(setRows.first()) }) { Text("查看最近一笔") }
                         }
                     }
@@ -557,7 +629,7 @@ fun Cumulative(month: YearMonth, rows: List<Bill>) {
                 sum
             }
         ),
-        listOf("1 日", days.toString() + " 日 · ¥" + sum.money()),
+        listOf("1 日", days.toString() + " 日 · " + symbol(book.currency) + sum.money()),
     )
 }
 
@@ -567,6 +639,11 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
     val s = store
     var start by remember(month) { mutableStateOf(month.atDay(1).toString()) }
     var end by remember(month) { mutableStateOf(month.atEndOfMonth().toString()) }
+    var preset by remember(month) { mutableStateOf("") }
+    var custom by remember(month) { mutableStateOf(false) }
+    val state = rememberLazyListState()
+    val reviews = b.reports.filter { it.currency == b.currency }
+    val scope = rememberCoroutineScope()
     var waiting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Report?>(null) }
     fun generate(a: String, z: String, title: String) {
@@ -574,27 +651,94 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
         waiting = true
         s.runTask {
             try {
-                s.report(LocalDate.parse(a), LocalDate.parse(z), title)
+                val from =
+                    runCatching { LocalDate.parse(a) }.getOrNull() ?: error("请按 yyyy-MM-dd 填写起始日")
+                val to =
+                    runCatching { LocalDate.parse(z) }.getOrNull() ?: error("请按 yyyy-MM-dd 填写结束日")
+                require(!to.isBefore(from)) { "结束日不能早于起始日" }
+                s.report(from, to, title)
+                scope.launch { state.animateScrollToItem(1) }
             } finally {
                 waiting = false
             }
         }
     }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Panel {
                 Label("AI 消费回顾", 18, bold = true)
-                Hint("配置模型后自动生成周报、月报和年报。自定义日期后也可单独生成。")
-                Field(start, "起始日") { start = it }
-                Field(end, "结束日") { end = it }
-                Action(if (waiting) "正在分析…" else "生成回顾") { generate(start, end, "自定义回顾") }
+                Hint("按 " + b.currency + " 统计，配置模型后自动生成周报、月报和年报。")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ranges(LocalDate.now()).keys.forEach { name ->
+                        val active = preset == name
+                        Box(
+                            Modifier.weight(1f)
+                                .clip(pill)
+                                .background(if (active) p.accent else p.soft)
+                                .clickable {
+                                    val now = LocalDate.now()
+                                    start = ranges(now).getValue(name).toString()
+                                    end = now.toString()
+                                    preset = name
+                                    custom = false
+                                }
+                                .heightIn(min = 44.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Label(name, 14, if (active) p.paper else p.ink, true)
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable { custom = !custom }.heightIn(min = 44.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label(
+                        if (start == end) start else start + " — " + end,
+                        14,
+                        mod = Modifier.weight(1f),
+                    )
+                    Label(if (custom) "收起" else "自定义", 14, p.accent, true)
+                }
+                if (custom) {
+                    Field(start, "起始日") {
+                        start = it
+                        preset = ""
+                    }
+                    Field(end, "结束日") {
+                        end = it
+                        preset = ""
+                    }
+                }
+                Action(if (waiting) "正在分析…" else "生成回顾") {
+                    generate(start, end, if (preset == "") "自定义回顾" else preset + "回顾")
+                }
             }
         }
-        items(b.reports) { r ->
-            Panel {
-                Label(r.title + " · " + r.from + " — " + r.to, 15, bold = true)
-                if (r.stale) Label("账单已变更", color = p.red)
-                Label(r.text, 15)
+        itemsIndexed(reviews) { index, r ->
+            if (!r.read) {
+                LaunchedEffect(r.id, index, state) {
+                    snapshotFlow {
+                            val info = state.layoutInfo
+                            info.visibleItemsInfo.any {
+                                it.index == index + 1 &&
+                                    minOf(it.offset + it.size, info.viewportEndOffset) -
+                                        maxOf(it.offset, info.viewportStartOffset) >=
+                                        minOf(
+                                            it.size,
+                                            (info.viewportEndOffset - info.viewportStartOffset) / 3,
+                                        )
+                            }
+                        }
+                        .collectLatest { visible ->
+                            if (visible) {
+                                delay(800)
+                                s.change { it.markReports(setOf(r.id), true) }
+                            }
+                        }
+                }
+            }
+            ReviewCard(r) {
                 FlowRowX {
                     Chip("核对账单") { selected = r }
                     Chip("重新分析") { generate(r.from, r.to, r.title) }
@@ -605,7 +749,7 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
     selected?.let { r ->
         Sheet("相关账单", { selected = null }) {
             LazyColumn(Modifier.height(400.dp)) {
-                items(b.bills.filter { it.date in r.from..r.to }) {
+                items(b.currentBills.filter { it.date in r.from..r.to }) {
                     BillRow(
                         it,
                         edit = { row ->

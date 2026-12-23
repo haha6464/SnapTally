@@ -62,6 +62,7 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
 
     val error = MutableStateFlow("")
     val busy = MutableStateFlow("")
+    val quoting = MutableStateFlow(0)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val queue = Mutex()
@@ -241,8 +242,11 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                         else -> start.plusYears(1)
                     }.minusDays(1)
                 if (
-                    book.reports.none { it.from == start.toString() && it.to == end.toString() } &&
-                        book.bills.any { it.date in start.toString()..end.toString() }
+                    book.reports.none {
+                        it.currency == book.currency &&
+                            it.from == start.toString() &&
+                            it.to == end.toString()
+                    } && book.currentBills.any { it.date in start.toString()..end.toString() }
                 )
                     runCatching { report(start, end, kind) }.onFailure { error.value = "自动回顾待重试" }
             }
@@ -252,18 +256,27 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
         val raw = input.trim()
         if (raw.isBlank()) return@runTask
         val now = LocalDateTime.now()
-        val job = Job(input, now.toString(), topic = book.topic)
+        val snapshot = book
+        val job =
+            Job(
+                input,
+                now.toString(),
+                topic = snapshot.topic,
+                currency = snapshot.currency,
+                autoConvert = snapshot.autoConvert,
+            )
         // A trailing query can refer to the transaction entered in the same message.
         val parts = raw.split(Regex("[，,；;。]"))
         val question = parts.last().trim()
         val mixed = quote.isEmpty() && parts.size > 1 && answerLocal(book, question) != null
-        val local =
+        val parsed =
             if (quote.isEmpty())
-                local(book, if (mixed) parts.dropLast(1).joinToString("，") else raw, now)?.map {
+                local(snapshot, if (mixed) parts.dropLast(1).joinToString("，") else raw, now)?.map {
                     it.copy(originalInput = input)
                 }
             else null
-        if (local != null) {
+        if (parsed != null) {
+            val local = priceRows(parsed, job)
             change { b ->
                 val updated =
                     local

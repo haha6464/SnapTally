@@ -39,7 +39,40 @@ fun BillEditor(
         var due by remember { mutableStateOf(if (row.due > 0) row.due.money(false) else "") }
         var learn by remember { mutableStateOf(true) }
         var error by remember { mutableStateOf("") }
-        Sheet(if (exists) "账单详情" else if (original.batch != "") "核对导入明细" else "手动记账", close) {
+        Sheet(
+            if (exists) "账单详情" else if (original.batch != "") "核对导入明细" else "手动记账",
+            close,
+            compact = true,
+            footer = {
+                if (error != "") Label(error, color = p.red)
+                Action("保存") {
+                    val money = cents(price)
+                    val owes = if (row.kind == "支出" && due.isNotBlank()) cents(due) else 0L
+                    if (
+                        money == null ||
+                            money <= 0 ||
+                            owes == null ||
+                            owes > money ||
+                            row.title.isBlank() ||
+                            runCatching { LocalDate.parse(row.date) }.isFailure
+                    )
+                        error = "请填写名称，核对金额与日期"
+                    else
+                        save(
+                            row.copy(
+                                amount = money,
+                                originalInput =
+                                    if (!exists && row.batch.isEmpty()) row.title
+                                    else original.originalInput,
+                                due = owes,
+                                flag = "",
+                                cat = if (row.kind in types.take(2)) row.cat else row.kind,
+                            ),
+                            learn && row.cat != original.cat && row.kind == "支出",
+                        )
+                }
+            },
+        ) {
             FlowRowX {
                 types.forEach { k ->
                     Chip(k, row.kind == k) {
@@ -47,7 +80,27 @@ fun BillEditor(
                     }
                 }
             }
-            Field(price, "流水金额（元）", number = true) { price = it }
+            val unit = if (row.currency == "CNY") "元" else row.currency
+            Field(price, "流水金额（$unit）", number = true) { price = it }
+            row.conversion?.let { fx ->
+                Label(
+                    fx.source +
+                        " " +
+                        fx.original.money() +
+                        "  ×  " +
+                        fx.rate +
+                        "  ≈  " +
+                        row.currency +
+                        " " +
+                        fx.result.money(),
+                    14,
+                    p.accent,
+                    true,
+                )
+                Hint(
+                    "欧洲央行参考汇率 · " + fx.date + if (cents(price) != fx.result) " · 已手动调整入账金额" else ""
+                )
+            }
             if (row.originalInput.isNotBlank()) {
                 Hint("输入原文")
                 androidx.compose.foundation.text.selection.SelectionContainer {
@@ -67,8 +120,12 @@ fun BillEditor(
             }
             Field(row.tags, "标签（空格分隔）") { row = row.copy(tags = it) }
             if (row.kind == "支出") {
-                Field(due, "其中待收或应报销（元）", number = true) { due = it }
-                Hint("个人承担 ¥" + ((cents(price) ?: 0L) - (cents(due) ?: 0L)).money())
+                Field(due, "其中待收或应报销（$unit）", number = true) { due = it }
+                Hint(
+                    "个人承担 " +
+                        symbol(row.currency) +
+                        ((cents(price) ?: 0L) - (cents(due) ?: 0L)).money()
+                )
                 if (exists && jump != null) {
                     if (t.due(original) > 0)
                         Chip("记录收回") {
@@ -79,6 +136,7 @@ fun BillEditor(
                                     kind = "收回",
                                     cat = "收回",
                                     link = original.id,
+                                    currency = original.currency,
                                 )
                             )
                         }
@@ -91,6 +149,7 @@ fun BillEditor(
                                     kind = "退款",
                                     cat = "退款",
                                     link = original.id,
+                                    currency = original.currency,
                                 )
                             )
                         }
@@ -102,6 +161,7 @@ fun BillEditor(
                     b.bills
                         .filter {
                             it.id != row.id &&
+                                it.currency == row.currency &&
                                 it.kind == "支出" &&
                                 (it.id == row.link ||
                                     if (row.kind == "收回") t.due(it) > 0 else t.cost(it) > 0)
@@ -123,33 +183,6 @@ fun BillEditor(
             if (row.source != "") {
                 val raw = org.json.JSONObject(row.source)
                 Hint("咔皮原分类 " + raw.optString("E") + " / " + raw.optString("F"))
-            }
-            if (error != "") Label(error, color = p.red)
-            Action("保存") {
-                val money = cents(price)
-                val owes = if (row.kind == "支出" && due.isNotBlank()) cents(due) else 0L
-                if (
-                    money == null ||
-                        money <= 0 ||
-                        owes == null ||
-                        owes > money ||
-                        row.title.isBlank() ||
-                        runCatching { LocalDate.parse(row.date) }.isFailure
-                )
-                    error = "请填写名称，核对金额与日期"
-                else
-                    save(
-                        row.copy(
-                            amount = money,
-                            originalInput =
-                                if (!exists && row.batch.isEmpty()) row.title
-                                else original.originalInput,
-                            due = owes,
-                            flag = "",
-                            cat = if (row.kind in types.take(2)) row.cat else row.kind,
-                        ),
-                        learn && row.cat != original.cat && row.kind == "支出",
-                    )
             }
         }
     }

@@ -34,6 +34,12 @@ import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
     private var quick by mutableIntStateOf(0)
+    private var entry by mutableIntStateOf(0)
+
+    override fun onStart() {
+        super.onStart()
+        entry++
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +67,7 @@ class MainActivity : ComponentActivity() {
                         )
                     controller.isAppearanceLightStatusBars = !dark
                     controller.isAppearanceLightNavigationBars = !dark
-                    window.navigationBarColor = if (dark) 0xff281f19.toInt() else 0xfffff9ed.toInt()
+                    window.navigationBarColor = if (dark) 0xff171310.toInt() else 0xfffff9ed.toInt()
                 }
                 JournalTheme(dark) {
                     CompositionLocalProvider(
@@ -70,6 +76,7 @@ class MainActivity : ComponentActivity() {
                         LocalTotals provides remember(b.bills) { Totals(b.bills) },
                     ) {
                         Main(quick)
+                        ReviewReminder(entry)
                     }
                 }
             }
@@ -131,15 +138,30 @@ class Skin(val dark: Boolean) {
     fun tone(light: Long, night: Long) = Color(if (dark) night else light)
 
     val ink = tone(0xff392616, 0xfffff2de)
-    val sub = tone(0xff795d47, 0xffd6bfa6)
-    val paper = tone(0xfffff9ed, 0xff281f19)
-    val card = tone(0xfffffdf7, 0xff392b21)
-    val soft = tone(0xffffedcd, 0xff473321)
-    val edge = tone(0xffdfc7ac, 0xff735743)
-    val tile = tone(0xffffe9ba, 0xff432d1d)
-    val accent = tone(0xff894218, 0xffffcd90)
-    val gold = tone(0xffffbd6b, 0xffba7238)
+    val sub = tone(0xff795d47, 0xffe8d5be)
+    val paper = tone(0xfffff9ed, 0xff171310)
+    val card = tone(0xfffffdf7, 0xff332a23)
+    val soft = tone(0xffffedcd, 0xff564334)
+    val edge = tone(0xffdfc7ac, 0xffa58a71)
+    val tile = tone(0xffffe9ba, 0xff503521)
+    val accent = tone(0xff894218, 0xffffd397)
+    val gold = tone(0xffffbd6b, 0xffe89e55)
     val green = tone(0xff33664c, 0xffa7d9b5)
+    val palette by lazy {
+        if (dark)
+            listOf(
+                    0xffffb573,
+                    0xff8cdbb6,
+                    0xffa7c9ff,
+                    0xffffaeb5,
+                    0xffd0b1fa,
+                    0xffffd672,
+                    0xff92ddeb,
+                    0xfffba181,
+                )
+                .map { Color(it) }
+        else colors
+    }
     val red = tone(0xffa12d24, 0xffffb7a4)
 }
 
@@ -285,7 +307,13 @@ fun Field(
 }
 
 @Composable
-fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+fun Sheet(
+    title: String,
+    close: () -> Unit,
+    compact: Boolean = false,
+    footer: (@Composable () -> Unit)? = null,
+    body: @Composable ColumnScope.() -> Unit,
+) {
     val s = store
     val err by s.error.collectAsState()
     Dialog(
@@ -293,7 +321,14 @@ fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> 
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            Modifier.padding(14.dp).widthIn(max = 490.dp).imePadding(),
+            Modifier.padding(14.dp)
+                .widthIn(max = 490.dp)
+                .imePadding()
+                .then(
+                    if (compact)
+                        Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .70f)
+                    else Modifier
+                ),
             shape = RoundedCornerShape(24.dp),
             color = p.paper,
         ) {
@@ -308,6 +343,7 @@ fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> 
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     content = body,
                 )
+                footer?.invoke()
             }
         }
     }
@@ -404,6 +440,7 @@ fun Hero(
             .padding(16.dp)
     ) {
         val wide = maxWidth > 280.dp
+        val unit = symbol(book.currency)
         val cash = if (hide) "••••" else value.money()
         val space = maxWidth.value / LocalDensity.current.fontScale
         val amountSize =
@@ -416,7 +453,8 @@ fun Hero(
         val drawing =
             (space -
                     maxOf(
-                        (cash.length * .57f + 1f) * amountSize + if (toggle != null) 48 else 0,
+                        ((cash.length + unit.length - 1) * .57f + 1f) * amountSize +
+                            if (toggle != null) 48 else 0,
                         170f,
                     ))
                 .toInt()
@@ -424,7 +462,12 @@ fun Hero(
         Column {
             Label(title, 14)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("¥ " + cash, amountSize, bold = true, mod = Modifier.weight(1f, fill = false))
+                Label(
+                    unit + " " + cash,
+                    amountSize,
+                    bold = true,
+                    mod = Modifier.weight(1f, fill = false),
+                )
                 if (toggle != null) VisibilityButton(hide, toggle)
             }
             Spacer(Modifier.height(9.dp))
@@ -476,6 +519,20 @@ fun BillRow(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) {
                 if (positive) p.green else p.ink,
                 true,
             )
+            if (!hide && (b.currency != book.currency || b.conversion != null)) {
+                Label(
+                    if (b.conversion != null)
+                        b.conversion.source +
+                            " " +
+                            b.conversion.original.money() +
+                            " → " +
+                            b.currency
+                    else b.currency,
+                    12,
+                    p.accent,
+                    true,
+                )
+            }
             if (!hide && totals.due(b) > 0) Label("待收 " + totals.due(b).money(), 12, p.accent)
         }
     }
@@ -513,6 +570,7 @@ fun Main(quick: Int) {
     val keyboard = LocalSoftwareKeyboardController.current
     val err by s.error.collectAsState()
     val busy by s.busy.collectAsState()
+    val quoting by s.quoting.collectAsState()
     val snack = remember { SnackbarHostState() }
     val list = rememberLazyListState()
     val lines =
@@ -598,7 +656,7 @@ fun Main(quick: Int) {
                         else ->
                             b.receipt
                                 .replace("{项目}", row.title.take(12))
-                                .replace("{金额}", "¥" + row.amount.money())
+                                .replace("{金额}", symbol(row.currency) + row.amount.money())
                     }
                 list.scrollToItem(0)
                 delay(3900)
@@ -615,6 +673,10 @@ fun Main(quick: Int) {
             bottomBar = {
                 Column(Modifier.background(p.paper).navigationBarsPadding()) {
                     if (page <= 1) {
+                        if (quoting > 0)
+                            Row(Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
+                                Hint("正在获取参考汇率…")
+                            }
                         if (quote.isNotBlank())
                             Row(
                                 Modifier.padding(horizontal = 18.dp),
@@ -697,7 +759,10 @@ fun Main(quick: Int) {
                                 },
                             )
                             FilledIconButton(
-                                { if (input.isBlank()) edit = Bill() else submit() },
+                                {
+                                    if (input.isBlank()) edit = Bill(currency = b.currency)
+                                    else submit()
+                                },
                                 Modifier.size(46.dp),
                                 colors =
                                     IconButtonDefaults.filledIconButtonColors(
@@ -760,15 +825,17 @@ fun Main(quick: Int) {
                                     MonthBar(month) { month = it }
                                 }
                                 Hero(
-                                    t.spent(lines),
-                                    t.earned(lines),
+                                    t.spent(lines.filter { it.currency == b.currency }),
+                                    t.earned(lines.filter { it.currency == b.currency }),
                                     hide,
                                     if (month == YearMonth.now()) "本月支出"
                                     else month.monthValue.toString() + " 月支出",
                                     toggle = { hide = !hide },
                                     overview = { open(2) },
                                 )
-                                val due = b.bills.filter { t.due(it) > 0 }
+                                if (lines.any { it.currency != b.currency })
+                                    Hint("合计仅含 " + b.currency + "，其他币种可在设置中切换查看")
+                                val due = b.currentBills.filter { t.due(it) > 0 }
                                 Row(
                                     Modifier.fillMaxWidth().padding(top = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -778,7 +845,10 @@ fun Main(quick: Int) {
                                         TextButton({ search = "待收款" }) {
                                             Text(
                                                 if (hide) "待收"
-                                                else "待收 ¥" + due.sumOf { t.due(it) }.money()
+                                                else
+                                                    "待收 " +
+                                                        symbol(b.currency) +
+                                                        due.sumOf { t.due(it) }.money()
                                             )
                                         }
                                     IconButton({ search = if (search == "") " " else "" }) {
@@ -851,7 +921,7 @@ fun Main(quick: Int) {
                             val visible =
                                 when (search) {
                                     "" -> lines
-                                    "待收款" -> b.bills.filter { t.due(it) > 0 }
+                                    "待收款" -> b.currentBills.filter { t.due(it) > 0 }
                                     else ->
                                         b.bills
                                             .filter {

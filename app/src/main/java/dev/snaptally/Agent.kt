@@ -215,7 +215,7 @@ private fun context(b: Book, j: Job): String {
         .takeLast(3500)
 }
 
-private fun persona(b: Book, text: String): String {
+internal fun persona(b: Book, text: String): String {
     val words = text.windowed(2).take(100)
     return "助手名 " +
         b.role +
@@ -412,31 +412,10 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
     }
 }
 
-suspend fun Store.report(from: LocalDate, to: LocalDate, label: String) {
+suspend fun Store.report(from: LocalDate, to: LocalDate, label: String, batchTime: Long? = null) {
     require(!to.isBefore(from))
     val b = book
-    val total = Totals(b.bills)
-    val rows = b.currentBills.filter { it.date in from.toString()..to.toString() && it.amount > 0 }
-    val prev =
-        when (label) {
-            "年报" -> from.minusYears(1)
-            "月报" -> from.minusMonths(1)
-            else -> from.minusDays(to.toEpochDay() - from.toEpochDay() + 1)
-        }
-    val reply =
-        ask(
-            "回顾",
-            "生成简明中文收支回顾，根据变化动态突出重点。先给出结论，再解释分类结构、异常或习惯。只用提供的数据，样本不是全量，不推断充值消耗量。使用提供的币种。首句总结，分短段。用 **双星号** 标出一至两句关键发现，其余纯文本。" +
-                persona(b, "消费回顾"),
-            summary(b, from, to) +
-                "\n上期：" +
-                summary(b, prev, from.minusDays(1)) +
-                "\n本期较大支出样本：" +
-                gson.toJson(
-                    rows.sortedByDescending { total.cost(it) }.take(18).map { it.detail() }
-                ),
-            false,
-        )
+    val reply = ask("回顾", reviewVoice(b, label), reviewFacts(b, from, to, label), false)
     val r =
         Report(
             from.toString(),
@@ -447,6 +426,7 @@ suspend fun Store.report(from: LocalDate, to: LocalDate, label: String) {
             id = uid(),
             read = false,
             notified = false,
+            generatedAt = batchTime ?: System.currentTimeMillis(),
         )
     change { now ->
         now.copy(

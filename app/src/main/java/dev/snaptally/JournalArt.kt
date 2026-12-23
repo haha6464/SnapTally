@@ -95,7 +95,7 @@ fun Stamp(name: String, index: Int) {
 }
 
 @Composable
-fun DayHeader(day: String, rows: List<Bill>, hidden: Boolean) {
+fun DayHeader(day: String, rows: List<Bill>) {
     val date = LocalDate.parse(day)
     val today = LocalDate.now()
     val week = "周" + "一二三四五六日"[date.dayOfWeek.value - 1]
@@ -127,7 +127,7 @@ fun DayHeader(day: String, rows: List<Bill>, hidden: Boolean) {
         Spacer(Modifier.width(7.dp))
         Label(stamp, 12, p.sub, mod = Modifier.weight(1f))
         val entries = rows.filter { it.currency == book.currency }
-        if (!hidden && entries.isNotEmpty()) {
+        if (entries.isNotEmpty()) {
             val income = totals.earned(entries)
             Column(horizontalAlignment = Alignment.End) {
                 Label("支出 " + totals.spent(entries).money(), 13, p.sub, true)

@@ -171,11 +171,11 @@ fun Persona() {
                     receipt = Book().receipt
                 }
                 Chip("简洁理性") {
-                    prompt = "冷静、简洁的分析师，优先用数据回答，只给最关键的一条建议。"
+                    prompt = rationalVoice
                     receipt = "已记 {项目} {金额}"
                 }
                 Chip("活泼朋友") {
-                    prompt = "活泼幽默，爱用表情，像熟悉的朋友一样接话，有共情不说教。"
+                    prompt = playfulVoice
                     receipt = "{项目}，收进小本本啦！"
                 }
             }

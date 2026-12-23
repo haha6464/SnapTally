@@ -175,7 +175,7 @@ fun BillEditor(
                     title = "选择原账",
                     searchable = true,
                     emptyText = "没有可关联的原支出",
-                    detail = { choices[it]?.cat.orEmpty() },
+                    detail = { choices[it]?.detailLine.orEmpty() },
                 ) {
                     row = row.copy(link = choices.getValue(it).id)
                 }
@@ -200,7 +200,11 @@ fun Chat(search: String, set: (String) -> Unit, quote: (String) -> Unit, edit: (
         b.chat.asReversed().filter { m ->
             search.isBlank() ||
                 m.text.contains(search.trim()) ||
-                m.ids.any { idx[it]?.title?.contains(search.trim()) == true }
+                m.ids.any {
+                    idx[it]?.let { row ->
+                        (row.title + row.originalInput + row.cat).contains(search.trim(), true)
+                    } == true
+                }
         }
     LaunchedEffect(b.chat.size, b.jobs.size) { list.scrollToItem(0) }
     Column {

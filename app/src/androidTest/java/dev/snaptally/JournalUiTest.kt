@@ -56,7 +56,7 @@ class JournalUiTest {
                 }
             }
         }
-        ui.onNodeWithText("测试午饭").assertIsDisplayed()
+        ui.onNodeWithText(" | 测试午饭", substring = true).assertIsDisplayed()
     }
 
     @After
@@ -91,7 +91,7 @@ class JournalUiTest {
             }
         }
         ui.waitForIdle()
-        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText(" | 测试午饭", substring = true).performClick()
         ui.onNodeWithText("账单详情").assertIsDisplayed()
         ui.onNodeWithText("保存").assertIsDisplayed()
         ui.onNodeWithText("个人承担", substring = true).performScrollTo().assertIsDisplayed()
@@ -102,17 +102,87 @@ class JournalUiTest {
         ui.onNode(hasText("收入") and isSelectable()).performClick()
         ui.onNodeWithText("收入构成").assertIsDisplayed()
         ui.onNodeWithText("工资", substring = true).performClick()
-        ui.onNodeWithText("测试薪水").assertIsDisplayed()
+        ui.onNodeWithText(" | 测试薪水", substring = true).assertIsDisplayed()
         ui.onNodeWithText("回顾").performScrollTo().performClick()
         ui.onNodeWithText("当日").performClick()
         ui.onNode(hasText(day.toString()) and hasText("自定义")).assertExists()
         ui.onNodeWithText("本季").performClick()
         ui.onNodeWithText(ranges(day).getValue("本季").toString() + " — " + day).assertExists()
-        ui.onNodeWithText("核对账单").performScrollTo()
+        ui.onNodeWithText("核对账单").assertDoesNotExist()
+        ui.onNodeWithText("当日回顾 · CNY").performScrollTo().performClick()
+        ui.onNodeWithText("核对账单").assertIsDisplayed()
         ui.waitUntil(4500) { fixture.book.reports.first().read }
+        ui.onNodeWithContentDescription("关闭").performClick()
         ui.onNodeWithText("账单").performClick()
         ui.runOnIdle { entry++ }
         ui.onNodeWithText("新的回顾已写好").assertDoesNotExist()
+    }
+
+    @Test
+    fun shortReviewCardsAndOpening() {
+        val note = "上周有四天都去了菜场。**周五那篮菜是最大的一笔。** " + "今天的记录很长。".repeat(50)
+        val reports =
+            listOf(
+                Report("2025-01-01", "2025-12-31", "年报", "今年翻过了许多页。"),
+                Report("2026-11-01", "2026-11-30", "月报", note),
+                Report(
+                    "2026-12-14",
+                    "2026-12-20",
+                    "周报",
+                    note,
+                    id = uid(),
+                    read = false,
+                    notified = false,
+                ),
+            )
+        runBlocking { fixture.change { it.copy(theme = 2, reports = reports) } }
+        ui.onNodeWithText("统计").performClick()
+        ui.onNodeWithText("回顾").performScrollTo().performClick()
+        val weekly = ui.onNodeWithText("周报 · CNY")
+        val monthly = ui.onNodeWithText("月报 · CNY")
+        weekly.assertIsDisplayed()
+        monthly.assertIsDisplayed()
+        Assert.assertTrue(
+            weekly.fetchSemanticsNode().boundsInRoot.top <
+                monthly.fetchSemanticsNode().boundsInRoot.top
+        )
+        ui.mainClock.advanceTimeBy(1200)
+        Assert.assertFalse(fixture.book.reports.last().read)
+        weekly.performClick()
+        ui.onNodeWithText("阅读回顾").assertIsDisplayed()
+        ui.waitUntil(3000) { fixture.book.reports.last().read }
+        ui.onNodeWithText("核对账单").performClick()
+        ui.onNodeWithText("相关账单").assertIsDisplayed()
+    }
+
+    @Test
+    fun ranksUseFirstLevelCategories() {
+        val veg = Bill(title = "买菜", originalInput = "去菜场买菜25", cat = "餐饮食品/买菜", amount = 2500)
+        val big = Bill(title = "耳机", originalInput = "耳机200", cat = "日用购物/数码硬件", amount = 20000)
+        runBlocking { fixture.change { it.copy(bills = it.bills + veg + big) } }
+        ui.onNodeWithText("统计").performClick()
+        ui.onNodeWithText("排行").performClick()
+        ui.onNodeWithText("全部明细 · 1 笔").assertIsDisplayed()
+        ui.onNodeWithText("−200.00").assertIsDisplayed()
+        ui.onNodeWithText("−18.00").assertDoesNotExist()
+        ui.onNodeWithText("调整门槛").performClick()
+        ui.onNode(hasSetTextAction() and hasText("单笔个人支出（CNY）")).performTextReplacement("250")
+        ui.onNodeWithText("应用").performClick()
+        ui.waitUntil(3500) { fixture.book.largeLimit == 25000L }
+        ui.onNodeWithText("本月还没有达到门槛的支出。").assertIsDisplayed()
+        ui.onNodeWithText("高频消费").performClick()
+        ui.onNode(hasText("餐饮食品") and hasText("2 次")).assertIsDisplayed()
+        ui.onNodeWithTag("rankingRing").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(width * .90f, center.y))
+        }
+        ui.onNodeWithText("餐饮食品 · 2 笔").assertIsDisplayed()
+        ui.onNodeWithText("−200.00").assertDoesNotExist()
+        ui.onNodeWithText("累计支出").performClick()
+        ui.onNode(hasText("餐饮食品") and hasText("¥43.00")).performClick()
+        ui.onNodeWithText("餐饮食品 · 2 笔").assertIsDisplayed()
+        ui.onNodeWithText(" | 去菜场买菜25", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("查看全部").performClick()
+        ui.onNodeWithText("全部明细 · 4 笔").assertIsDisplayed()
     }
 
     @Test
@@ -261,7 +331,7 @@ class JournalUiTest {
         ui.waitUntil(4000) { fixture.book.model("记账")?.id == second.id }
         Assert.assertNull(fixture.book.model("记账", true))
         ui.onNodeWithText("账单").performClick()
-        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText(" | 测试午饭", substring = true).performClick()
         ui.onNodeWithText("餐饮食品 · 日常餐食").performScrollTo().performClick()
         ui.onNodeWithText("选择分类").assertIsDisplayed()
         ui.onNode(hasSetTextAction() and hasText("搜索一级或二级分类")).performTextInput("游戏")
@@ -271,15 +341,15 @@ class JournalUiTest {
 
     @Test
     fun onboardingAndChartFilter() {
-        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText(" | 测试午饭", substring = true).performClick()
         ui.onNodeWithText("测试午饭18，测试机时32").assertIsDisplayed()
         ui.onNodeWithContentDescription("关闭").performClick()
         ui.onNodeWithText("本月支出").performClick()
         ui.onNodeWithText("分类").performClick()
         ui.onNodeWithText("餐饮食品").performClick()
         ui.onNodeWithText("支出明细 · 1 笔").assertIsDisplayed()
-        ui.onNodeWithText("测试午饭").assertIsDisplayed()
-        ui.onNodeWithText("测试机时").assertDoesNotExist()
+        ui.onNodeWithText(" | 测试午饭", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(" | 测试机时", substring = true).assertDoesNotExist()
         ui.onNode(hasText("日常餐食") and hasText("¥ 18.00")).performClick()
         ui.onNodeWithText("全部").performClick()
         ui.onNodeWithText("支出明细 · 2 笔").assertIsDisplayed()
@@ -309,12 +379,12 @@ class JournalUiTest {
 
     @Test
     fun deleteAndCompare() {
-        ui.onNodeWithText("测试午饭").performClick()
+        ui.onNodeWithText(" | 测试午饭", substring = true).performClick()
         ui.onNodeWithText("账单详情").assertExists()
         ui.onNodeWithText("删除明细").assertDoesNotExist()
         ui.onNodeWithContentDescription("关闭").performClick()
         listOf("测试午饭", "测试机时").forEach { title ->
-            ui.onNodeWithText(title).performTouchInput { swipeLeft() }
+            ui.onNodeWithText(" | " + title, substring = true).performTouchInput { swipeLeft() }
             ui.onNodeWithText("删除").assertIsDisplayed().performTouchInput { click() }
             ui.waitUntil(3000) { fixture.book.bills.none { it.title == title } }
         }
@@ -327,11 +397,11 @@ class JournalUiTest {
 
     @Test
     fun swipeCloseAndUndo() {
-        ui.onNodeWithText("测试午饭").performTouchInput { swipeLeft() }
+        ui.onNodeWithText(" | 测试午饭", substring = true).performTouchInput { swipeLeft() }
         ui.onNodeWithText("删除").assertIsDisplayed()
-        ui.onNodeWithText("测试午饭").performTouchInput { swipeRight() }
+        ui.onNodeWithText(" | 测试午饭", substring = true).performTouchInput { swipeRight() }
         ui.onNodeWithText("删除").assertDoesNotExist()
-        ui.onNodeWithText("测试机时").performTouchInput { swipeLeft() }
+        ui.onNodeWithText(" | 测试机时", substring = true).performTouchInput { swipeLeft() }
         ui.onNodeWithText("删除").performTouchInput { click() }
         ui.waitUntil(3000) { fixture.book.bills.size == 1 }
         ui.onNodeWithText("¥ 18.00").assertIsDisplayed()
@@ -345,6 +415,11 @@ class JournalUiTest {
         ui.onNodeWithText("聊天").assertIsDisplayed()
         ui.onNodeWithContentDescription("隐藏金额").performTouchInput { click() }
         ui.onNodeWithText("¥ ••••").assertIsDisplayed()
+        ui.onNodeWithText("−18.00").assertIsDisplayed()
+        ui.onNodeWithText("支出 50.00").assertIsDisplayed()
+        ui.onNodeWithText("日常餐食").assertIsDisplayed()
+        ui.onNodeWithText(fixture.book.bills.first().time.take(5) + " | 测试午饭18，测试机时32")
+            .assertIsDisplayed()
         ui.onNodeWithContentDescription("显示金额").performTouchInput { click() }
         ui.onNodeWithText("¥ 50.00").assertIsDisplayed()
         ui.onNodeWithContentDescription("上月").performClick()

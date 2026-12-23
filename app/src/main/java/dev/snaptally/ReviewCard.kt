@@ -23,6 +23,14 @@ fun ranges(today: LocalDate): Map<String, LocalDate> =
         "本年" to today.withDayOfYear(1),
     )
 
+// Earlier versions only retained the coverage dates. Automatic catch-up uses one batch time.
+fun List<Report>.recentFirst() =
+    sortedWith(
+        compareByDescending<Report> { it.generatedAt }
+            .thenByDescending { it.to }
+            .thenByDescending { it.from }
+    )
+
 fun Book.unseenReports() =
     reports.filter { !it.read && !it.notified && !it.stale && it.id.isNotBlank() }
 
@@ -49,25 +57,13 @@ fun ReviewReminder(entry: Int) {
             s.change { it.markReports(ids, false) }
         }
     }
-    val incoming = b.reports.filter { it.id in pending && !it.stale && !it.read }
+    val incoming = b.reports.filter { it.id in pending && !it.stale && !it.read }.recentFirst()
     if (incoming.isNotEmpty() && opened.isEmpty()) {
         Sheet("新的回顾已写好", { pending = emptySet() }, compact = true) {
             incoming.forEach { r ->
-                Panel(
-                    Modifier.clickable {
-                        opened = r.id
-                        s.edit { it.markReports(setOf(r.id), true) }
-                    }
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Label(r.title + " · " + r.currency, 17, bold = true)
-                            Hint(r.from + " — " + r.to)
-                        }
-                        ReviewSketch()
-                    }
-                    Label(r.text.replace("**", ""), 15, lines = 2)
-                    Label("阅读回顾 →", 14, p.accent, true)
+                ReviewPreview(r) {
+                    opened = r.id
+                    s.edit { it.markReports(setOf(r.id), true) }
                 }
             }
             TextButton({ pending = emptySet() }) { Text("稍后在统计中查看") }
@@ -159,7 +155,46 @@ fun styledReview(raw: String, skin: Skin): AnnotatedString = buildAnnotatedStrin
 }
 
 @Composable
-fun ReviewCard(r: Report, actions: @Composable () -> Unit = {}) {
+fun ReviewPreview(r: Report, open: () -> Unit) {
+    val skin = p
+    Panel(Modifier.clip(round).clickable(onClickLabel = "阅读回顾", onClick = open)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!r.read && !r.stale)
+                        Box(Modifier.padding(end = 6.dp).size(7.dp).background(skin.gold, pill))
+                    Label(r.title + " · " + r.currency, 17, skin.accent, true, lines = 1)
+                    if (r.stale) Label("  待更新", 12, skin.red, lines = 1)
+                }
+                Label(
+                    if (r.from == r.to) r.from else r.from + " — " + r.to,
+                    12,
+                    skin.sub,
+                    lines = 1,
+                )
+            }
+            ReviewSketch()
+        }
+        Text(
+            remember(r.text) {
+                r.text
+                    .replace("**", "")
+                    .replace(Regex("""(?m)^#{1,6}\s*"""), "")
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+            },
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
+            color = skin.ink,
+            minLines = 2,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun ReviewCard(r: Report) {
     val skin = p
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -185,6 +220,5 @@ fun ReviewCard(r: Report, actions: @Composable () -> Unit = {}) {
             lineHeight = 26.sp,
             color = skin.ink,
         )
-        actions()
     }
 }

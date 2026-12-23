@@ -486,7 +486,7 @@ fun Hero(
 }
 
 @Composable
-fun BillRow(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) {
+fun BillRow(b: Bill, edit: (Bill) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(round).clickable { edit(b) }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -494,22 +494,22 @@ fun BillRow(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) {
     ) {
         CategoryStamp(b.cat)
         Column(Modifier.weight(1f)) {
-            Label(b.title, 16, bold = true, lines = 1)
-            Label(
-                (if (b.sub == "其他") b.group + " · 其他" else b.sub) +
-                    " · " +
-                    b.time.take(5) +
-                    if (b.flag.isNotEmpty()) " · " + b.flag else "",
-                12,
-                if (b.flag != "") p.red else p.sub,
-                lines = 2,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(
+                    b.categoryLabel,
+                    16,
+                    bold = true,
+                    lines = 1,
+                    mod = Modifier.weight(1f, fill = false),
+                )
+                if (b.flag.isNotEmpty()) Label("  " + b.flag, 12, p.red, lines = 1)
+            }
+            Label(b.detailLine, 12, p.sub, lines = 2)
         }
         val positive = b.kind in listOf("收入", "收回", "退款")
         Column(horizontalAlignment = Alignment.End) {
             Label(
                 when {
-                    hide -> "••••"
                     b.amount == 0L -> "待补充"
                     else ->
                         (if (positive) "+" else if (b.kind == "划转") "⇄ " else "−") +
@@ -519,7 +519,7 @@ fun BillRow(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) {
                 if (positive) p.green else p.ink,
                 true,
             )
-            if (!hide && (b.currency != book.currency || b.conversion != null)) {
+            if (b.currency != book.currency || b.conversion != null) {
                 Label(
                     if (b.conversion != null)
                         b.conversion.source +
@@ -533,7 +533,7 @@ fun BillRow(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) {
                     true,
                 )
             }
-            if (!hide && totals.due(b) > 0) Label("待收 " + totals.due(b).money(), 12, p.accent)
+            if (totals.due(b) > 0) Label("待收 " + totals.due(b).money(), 12, p.accent)
         }
     }
 }
@@ -691,7 +691,7 @@ fun Main(quick: Int) {
                                 )
                                 IconButton({ quote = "" }) { Icon(Icons.Default.Close, "取消引用") }
                             }
-                        if (page == 0 && receipt != "" && !hide)
+                        if (page == 0 && receipt != "")
                             Row(
                                 Modifier.padding(horizontal = 19.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -706,7 +706,7 @@ fun Main(quick: Int) {
                                         Text("撤销此笔")
                                     }
                             }
-                        if (!hide) b.suggestion?.let { idea -> SuggestionCard(idea) }
+                        b.suggestion?.let { idea -> SuggestionCard(idea) }
                         if (b.jobs.isNotEmpty()) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -844,11 +844,9 @@ fun Main(quick: Int) {
                                     if (due.isNotEmpty())
                                         TextButton({ search = "待收款" }) {
                                             Text(
-                                                if (hide) "待收"
-                                                else
-                                                    "待收 " +
-                                                        symbol(b.currency) +
-                                                        due.sumOf { t.due(it) }.money()
+                                                "待收 " +
+                                                    symbol(b.currency) +
+                                                    due.sumOf { t.due(it) }.money()
                                             )
                                         }
                                     IconButton({ search = if (search == "") " " else "" }) {
@@ -938,7 +936,7 @@ fun Main(quick: Int) {
                             visible
                                 .groupBy { it.date }
                                 .forEach { (day, group) ->
-                                    item(key = day) { DayHeader(day, group, hide) }
+                                    item(key = day) { DayHeader(day, group) }
                                     itemsIndexed(group, key = { _, row -> row.id }) { index, row ->
                                         val last = index == group.lastIndex
                                         Column(
@@ -952,7 +950,7 @@ fun Main(quick: Int) {
                                                 .background(p.card)
                                                 .padding(horizontal = 13.dp)
                                         ) {
-                                            LedgerLine(row, hide) { edit = it }
+                                            LedgerLine(row) { edit = it }
                                             if (!last)
                                                 HorizontalDivider(
                                                     Modifier.padding(start = 54.dp),

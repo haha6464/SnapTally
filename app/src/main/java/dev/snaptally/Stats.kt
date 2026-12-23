@@ -24,7 +24,6 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import java.time.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 private fun CalendarSwipe(
@@ -150,7 +149,6 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var group by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
-    var rank by rememberSaveable { mutableIntStateOf(0) }
     var period by rememberSaveable { mutableIntStateOf(1) }
     var annual by rememberSaveable { mutableStateOf(false) }
     var pick by
@@ -222,6 +220,10 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
+        if (tab == 4) {
+            Rankings(month, expense, edit)
+            return@Column
+        }
         if (tab == 5) {
             Reviews(month, edit)
             return@Column
@@ -579,40 +581,6 @@ fun Stats(month: YearMonth, set: (YearMonth) -> Unit, edit: (Bill) -> Unit) {
                     }
                 }
             }
-            if (tab == 4) {
-                item {
-                    FlowRowX {
-                        listOf("大额支出", "高频消费", "累计支出").forEachIndexed { i, name ->
-                            Chip(name, rank == i) { rank = i }
-                        }
-                    }
-                }
-                if (rank == 0)
-                    items(expense.sortedByDescending { t.cost(it) }, key = { it.id }) {
-                        LedgerLine(it, edit = edit)
-                    }
-                else {
-                    val ranks =
-                        expense
-                            .groupBy { it.title }
-                            .toList()
-                            .sortedByDescending {
-                                if (rank == 1) it.second.size.toLong() else t.spent(it.second)
-                            }
-                    items(ranks) { (name, setRows) ->
-                        Panel {
-                            Label(name, 16, bold = true)
-                            Hint(
-                                setRows.size.toString() +
-                                    " 次 · " +
-                                    symbol(b.currency) +
-                                    t.spent(setRows).money()
-                            )
-                            TextButton({ edit(setRows.first()) }) { Text("查看最近一笔") }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -642,7 +610,11 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
     var preset by remember(month) { mutableStateOf("") }
     var custom by remember(month) { mutableStateOf(false) }
     val state = rememberLazyListState()
-    val reviews = b.reports.filter { it.currency == b.currency }
+    val reviews =
+        remember(b.reports, b.currency) {
+            b.reports.filter { it.currency == b.currency }.recentFirst()
+        }
+    var reading by remember { mutableStateOf<Report?>(null) }
     val scope = rememberCoroutineScope()
     var waiting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Report?>(null) }
@@ -715,35 +687,31 @@ fun Reviews(month: YearMonth, edit: (Bill) -> Unit) {
                 }
             }
         }
-        itemsIndexed(reviews) { index, r ->
-            if (!r.read) {
-                LaunchedEffect(r.id, index, state) {
-                    snapshotFlow {
-                            val info = state.layoutInfo
-                            info.visibleItemsInfo.any {
-                                it.index == index + 1 &&
-                                    minOf(it.offset + it.size, info.viewportEndOffset) -
-                                        maxOf(it.offset, info.viewportStartOffset) >=
-                                        minOf(
-                                            it.size,
-                                            (info.viewportEndOffset - info.viewportStartOffset) / 3,
-                                        )
-                            }
-                        }
-                        .collectLatest { visible ->
-                            if (visible) {
-                                delay(800)
-                                s.change { it.markReports(setOf(r.id), true) }
-                            }
-                        }
-                }
+        items(reviews) { r ->
+            ReviewPreview(r) {
+                reading = r
+                if (!r.read) s.edit { it.markReports(setOf(r.id), true) }
             }
-            ReviewCard(r) {
+        }
+    }
+    reading?.let { r ->
+        Sheet(
+            "阅读回顾",
+            { reading = null },
+            footer = {
                 FlowRowX {
-                    Chip("核对账单") { selected = r }
-                    Chip("重新分析") { generate(r.from, r.to, r.title) }
+                    Chip("核对账单") {
+                        reading = null
+                        selected = r
+                    }
+                    Chip("重新分析") {
+                        reading = null
+                        generate(r.from, r.to, r.title)
+                    }
                 }
-            }
+            },
+        ) {
+            ReviewCard(r)
         }
     }
     selected?.let { r ->

@@ -58,6 +58,15 @@ data class Bill(
     val group
         get() = cat.substringBefore("/")
 
+    val categoryLabel
+        get() = if (sub == "其他" && group != sub) "$group · 其他" else sub.ifBlank { kind }
+
+    val detailLine
+        get() =
+            time.take(5) +
+                " | " +
+                originalInput.ifBlank { title }.replace(Regex("""[\r\n]+"""), " ")
+
     val sub
         get() = cat.substringAfter("/")
 }
@@ -99,6 +108,7 @@ data class Report(
     val id: String = "",
     val read: Boolean = true,
     val notified: Boolean = true,
+    val generatedAt: Long = 0L,
 )
 
 data class Book(
@@ -130,6 +140,7 @@ data class Book(
     val suggestion: CategoryIdea? = null,
     val lastSuggested: Long = 0,
     val declined: Set<String> = emptySet(),
+    val largeLimits: Map<String, Long> = emptyMap(),
     val currency: String = "CNY",
     val autoConvert: Boolean = false,
 ) {

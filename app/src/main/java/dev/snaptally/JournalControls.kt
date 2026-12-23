@@ -89,11 +89,11 @@ val LocalLines = staticCompositionLocalOf<LineActions> { error("Ledger actions r
 
 // Only saved entries use this wrapper. Imported previews and chat references are read-only links.
 @Composable
-fun LedgerLine(b: Bill, hide: Boolean = false, edit: (Bill) -> Unit) =
+fun LedgerLine(b: Bill, edit: (Bill) -> Unit) =
     key(b.id) {
         val actions = LocalLines.current
         SwipeToReveal(b.id, actions.opened, { actions.opened = it }, { actions.delete(b) }) {
-            BillRow(b, hide) { if (actions.opened != null) actions.opened = null else edit(it) }
+            BillRow(b) { if (actions.opened != null) actions.opened = null else edit(it) }
         }
     }
 

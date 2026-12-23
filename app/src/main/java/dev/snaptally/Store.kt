@@ -229,6 +229,7 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
             }
             if (book.models.none { configured(it) }) return@withLock
             drain()
+            val batchTime = System.currentTimeMillis()
             for ((start, kind) in
                 listOf(
                     now.minusWeeks(1).with(DayOfWeek.MONDAY) to "周报",
@@ -248,7 +249,8 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                             it.to == end.toString()
                     } && book.currentBills.any { it.date in start.toString()..end.toString() }
                 )
-                    runCatching { report(start, end, kind) }.onFailure { error.value = "自动回顾待重试" }
+                    runCatching { report(start, end, kind, batchTime) }
+                        .onFailure { error.value = "自动回顾待重试" }
             }
         }
 

@@ -15,7 +15,9 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -55,7 +57,15 @@ class Retry(context: Context, params: WorkerParameters) : CoroutineWorker(contex
     }
 }
 
-class Store(val ctx: Context, private val databaseName: String = "journal.db") {
+data class EntryResult(val job: Job, val rows: List<Bill>, val reply: String)
+
+class Store(
+    val ctx: Context,
+    private val databaseName: String = "journal.db",
+    private val resolveJob: suspend Store.(Job) -> (Book) -> Book = { resolve(it) },
+) {
+    val submitting = MutableStateFlow<List<Job>>(emptyList())
+    val completed = MutableSharedFlow<EntryResult>()
     val data = MutableStateFlow<Book?>(null)
     val book
         get() = data.value!!
@@ -254,19 +264,58 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
             }
         }
 
-    fun send(input: String, quote: String = "") = runTask {
-        val raw = input.trim()
-        if (raw.isBlank()) return@runTask
-        val now = LocalDateTime.now()
+    // Publish feedback only after Room commits. A reply may follow any number of bill messages.
+    private suspend fun finishEntry(job: Job, update: (Book) -> Book) {
+        var event: EntryResult? = null
+        change { previous ->
+            val next = update(previous)
+            if (job.home && next !== previous) {
+                val rows = next.bills.take((next.bills.size - previous.bills.size).coerceAtLeast(0))
+                val reply =
+                    next.chat
+                        .drop(previous.chat.size)
+                        .lastOrNull { !it.self && it.text.isNotBlank() }
+                        ?.text
+                        .orEmpty()
+                event = EntryResult(job, rows, reply)
+            }
+            next
+        }
+        event?.let {
+            clearSubmission(job)
+            completed.emit(it)
+        }
+    }
+
+    fun send(input: String, quote: String = "", home: Boolean = false): kotlinx.coroutines.Job {
         val snapshot = book
         val job =
             Job(
                 input,
-                now.toString(),
                 topic = snapshot.topic,
                 currency = snapshot.currency,
                 autoConvert = snapshot.autoConvert,
+                home = home,
             )
+        if (home && input.isNotBlank()) submitting.update { listOf(job) + it }
+        return runTask {
+            try {
+                process(job, snapshot, quote)
+            } finally {
+                clearSubmission(job)
+            }
+        }
+    }
+
+    private fun clearSubmission(job: Job) {
+        if (job.home) submitting.update { list -> list.filterNot { it.id == job.id } }
+    }
+
+    private suspend fun process(job: Job, snapshot: Book, quote: String) {
+        val input = job.text
+        val raw = input.trim()
+        if (raw.isBlank()) return
+        val now = LocalDateTime.parse(job.at)
         // A trailing query can refer to the transaction entered in the same message.
         val parts = raw.split(Regex("[，,；;。]"))
         val question = parts.last().trim()
@@ -279,7 +328,7 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
             else null
         if (parsed != null) {
             val local = priceRows(parsed, job)
-            change { b ->
+            finishEntry(job) { b ->
                 val updated =
                     local
                         .fold(b) { acc, line ->
@@ -299,13 +348,13 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                     )
                 else updated
             }
-            return@runTask
+            return
         }
         if (raw.startsWith("记住") || raw.startsWith("忘掉") || raw.startsWith("忘记")) {
             val m = raw.drop(2).trim(' ', '：', '，', ':')
             require(m.isNotEmpty()) { "请说明要记住或遗忘的内容" }
             val add = raw.startsWith("记住")
-            change { b ->
+            finishEntry(job) { b ->
                 val matches = b.memories.filter { it.contains(m) || m.contains(it) }
                 b.copy(
                     memories =
@@ -316,12 +365,12 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                     chat = b.chat + Msg(if (add) "记住啦。" else "已移除匹配的记忆。", topic = b.topic),
                 )
             }
-            return@runTask
+            return
         }
         val q = answerLocal(book, raw)
         if (q != null && quote.isBlank()) {
-            change { it.copy(chat = it.chat + Msg(raw, true, topic = it.topic) + q) }
-            return@runTask
+            finishEntry(job) { it.copy(chat = it.chat + Msg(raw, true, topic = it.topic) + q) }
+            return
         }
         change {
             it.copy(
@@ -332,6 +381,7 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                         )
             )
         }
+        clearSubmission(job)
         WorkManager.getInstance(ctx)
             .enqueueUniqueWork(
                 "network",
@@ -343,17 +393,18 @@ class Store(val ctx: Context, private val databaseName: String = "journal.db") {
                     )
                     .build(),
             )
-        drain()
+        drain(job.id)
     }
 
-    suspend fun drain() =
+    suspend fun drain(only: String? = null) =
         queue.withLock {
             for (j in book.jobs) {
+                if (only != null && j.id != only) continue
                 if (book.jobs.none { it.id == j.id }) continue
                 busy.value = j.id
                 try {
-                    val result = resolve(j)
-                    change { b ->
+                    val result = resolveJob(j)
+                    finishEntry(j) { b ->
                         if (b.jobs.none { it.id == j.id }) b
                         else result(b).copy(jobs = b.jobs.filterNot { it.id == j.id })
                     }

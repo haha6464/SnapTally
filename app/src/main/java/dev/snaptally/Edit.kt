@@ -4,6 +4,7 @@ import androidx.activity.compose.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -14,6 +15,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
@@ -190,10 +192,24 @@ fun BillEditor(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Chat(search: String, set: (String) -> Unit, quote: (String) -> Unit, edit: (Bill) -> Unit) {
+fun Chat(
+    selected: Set<String>?,
+    select: (Set<String>?) -> Unit,
+    search: String,
+    set: (String) -> Unit,
+    quote: (String) -> Unit,
+    edit: (Bill) -> Unit,
+) {
     val b = book
     val s = store
     var menu by remember { mutableStateOf<Msg?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    val picking = selected != null
+    val chosen = selected.orEmpty()
+    fun toggle(m: Msg) {
+        select(if (m.id in chosen) chosen - m.id else chosen + m.id)
+    }
+    BackHandler(picking) { select(null) }
     val idx = remember(b.bills) { b.bills.associateBy { it.id } }
     val list = rememberLazyListState()
     val msgs =
@@ -206,24 +222,46 @@ fun Chat(search: String, set: (String) -> Unit, quote: (String) -> Unit, edit: (
                     } == true
                 }
         }
-    LaunchedEffect(b.chat.size, b.jobs.size) { list.scrollToItem(0) }
+    LaunchedEffect(b.chat.size, b.jobs.size) { if (!picking) list.scrollToItem(0) }
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("和" + b.role + "聊天", 20, bold = true, mod = Modifier.weight(1f))
-            IconButton({ set(if (search.isNotEmpty()) "" else " ") }) {
-                Icon(Icons.Default.Search, "搜索对话")
-            }
-            TextButton({
-                set("")
-                s.edit {
-                    val topic = uid()
-                    it.copy(topic = topic, chat = it.chat + Msg("新话题", topic = topic))
+        if (picking) {
+            val matching = msgs.map { it.id }.toSet()
+            val all = matching.isNotEmpty() && chosen.containsAll(matching)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ select(null) }) { Icon(Icons.Default.Close, "退出多选") }
+                Label("已选 " + chosen.size + " 条", 17, bold = true, mod = Modifier.weight(1f))
+                TextButton(
+                    { select(if (all) chosen - matching else chosen + matching) },
+                    enabled = matching.isNotEmpty(),
+                ) {
+                    Text(if (all) "取消全选" else if (search.isBlank()) "全选" else "全选结果")
                 }
-            }) {
-                Text("新话题")
+                IconButton({ confirm = true }, enabled = chosen.isNotEmpty()) {
+                    Icon(
+                        Icons.Default.Delete,
+                        "删除所选消息",
+                        tint = if (chosen.isEmpty()) p.edge else p.red,
+                    )
+                }
             }
-        }
-        if (search != "") Field(search.trimStart(), "搜索记录") { set(it.ifBlank { " " }) }
+        } else
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label("和" + b.role + "聊天", 20, bold = true, mod = Modifier.weight(1f), lines = 1)
+                if (msgs.isNotEmpty()) TextButton({ select(emptySet()) }) { Text("多选") }
+                IconButton({ set(if (search.isNotEmpty()) "" else " ") }) {
+                    Icon(Icons.Default.Search, "搜索对话")
+                }
+                TextButton({
+                    set("")
+                    s.edit {
+                        val topic = uid()
+                        it.copy(topic = topic, chat = it.chat + Msg("新话题", topic = topic))
+                    }
+                }) {
+                    Text("新话题")
+                }
+            }
+        if (search != "" && !picking) Field(search.trimStart(), "搜索记录") { set(it.ifBlank { " " }) }
         if (msgs.isEmpty() && b.jobs.isEmpty())
             Panel {
                 Avatar()
@@ -240,47 +278,118 @@ fun Chat(search: String, set: (String) -> Unit, quote: (String) -> Unit, edit: (
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(13.dp, Alignment.Bottom),
         ) {
-            items(b.jobs, key = { it.id }) { j ->
-                Panel {
-                    Label(j.text, lines = 4)
-                    Hint(j.error.ifEmpty { "正在识别…" })
-                    FlowRowX {
-                        Chip("重试") { s.runTask { s.drain() } }
-                        Chip("取消处理") {
-                            s.edit { it.copy(jobs = it.jobs.filterNot { job -> job.id == j.id }) }
-                        }
-                    }
-                }
-            }
-            items(msgs, key = { it.id }) { m ->
-                if (m.text == "新话题")
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Hint("·  新话题  ·")
-                    }
-                else
-                    Row(
-                        horizontalArrangement = if (m.self) Arrangement.End else Arrangement.Start,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (!m.self) Avatar()
-                        Column(
-                            Modifier.widthIn(max = 285.dp)
-                                .clip(round)
-                                .background(if (m.self) p.tile else p.card)
-                                .combinedClickable(
-                                    onClick = { menu = m },
-                                    onLongClick = { menu = m },
-                                )
-                                .padding(12.dp)
-                        ) {
-                            if (m.text.isNotBlank()) Label(m.text, 15)
-                            m.ids.forEach { id ->
-                                val row = idx[id]
-                                if (row == null) Hint("明细已删除") else BillRow(row, edit = edit)
+            if (!picking)
+                items(b.jobs, key = { it.id }) { j ->
+                    Panel {
+                        Label(j.text, lines = 4)
+                        Hint(j.error.ifEmpty { "正在识别…" })
+                        FlowRowX {
+                            Chip("重试") { s.runTask { s.drain(j.id) } }
+                            Chip("取消处理") {
+                                s.edit {
+                                    it.copy(jobs = it.jobs.filterNot { job -> job.id == j.id })
+                                }
                             }
                         }
                     }
+                }
+            items(msgs, key = { it.id }) { m ->
+                val picked = m.id in chosen
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(round)
+                        .then(
+                            if (picking)
+                                Modifier.toggleable(value = picked, role = Role.Checkbox) {
+                                    toggle(m)
+                                }
+                            else Modifier
+                        )
+                        .background(if (picked) p.soft else Color.Transparent),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (picking)
+                        Checkbox(
+                            picked,
+                            onCheckedChange = null,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            colors =
+                                CheckboxDefaults.colors(
+                                    checkedColor = p.accent,
+                                    checkmarkColor = p.paper,
+                                    uncheckedColor = p.sub,
+                                ),
+                        )
+                    if (m.text == "新话题" && !m.self)
+                        Box(
+                            Modifier.weight(1f)
+                                .then(
+                                    if (picking) Modifier
+                                    else
+                                        Modifier.combinedClickable(
+                                            onClick = { menu = m },
+                                            onLongClick = { toggle(m) },
+                                        )
+                                )
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Hint("·  新话题  ·")
+                        }
+                    else
+                        Row(
+                            horizontalArrangement =
+                                if (m.self) Arrangement.End else Arrangement.Start,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (!m.self) Avatar()
+                            Column(
+                                Modifier.widthIn(max = 285.dp)
+                                    .clip(round)
+                                    .background(if (m.self) p.tile else p.card)
+                                    .then(
+                                        if (picking) Modifier
+                                        else
+                                            Modifier.combinedClickable(
+                                                onClick = { menu = m },
+                                                onLongClick = { toggle(m) },
+                                            )
+                                    )
+                                    .padding(12.dp)
+                            ) {
+                                if (m.text.isNotBlank()) Label(m.text, 15)
+                                m.ids.forEach { id ->
+                                    val row = idx[id]
+                                    if (row == null) Hint("明细已删除")
+                                    else
+                                        BillRow(
+                                            row,
+                                            onLongClick = { toggle(m) },
+                                            edit = if (picking) null else edit,
+                                        )
+                                }
+                            }
+                        }
+                }
             }
+        }
+    }
+    if (confirm && picking) {
+        Sheet("删除选中的 " + chosen.size + " 条消息？", { confirm = false }, compact = true) {
+            Hint("仅删除聊天记录，关联账单和已保存的记忆都会保留。此操作无法撤销。")
+            Button(
+                onClick = {
+                    val ids = chosen.toSet()
+                    s.edit { it.removeMessages(ids) }
+                    confirm = false
+                    select(null)
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = p.red, contentColor = p.paper),
+            ) {
+                Text("确认删除")
+            }
+            TextButton({ confirm = false }, Modifier.fillMaxWidth()) { Text("取消") }
         }
     }
     menu?.let { m ->
@@ -290,7 +399,13 @@ fun Chat(search: String, set: (String) -> Unit, quote: (String) -> Unit, edit: (
                 menu = null
             }
             TextButton({
-                s.edit { it.copy(chat = it.chat - m) }
+                toggle(m)
+                menu = null
+            }) {
+                Text("多选")
+            }
+            TextButton({
+                s.edit { it.removeMessages(setOf(m.id)) }
                 menu = null
             }) {
                 Text("删除消息，保留账单")

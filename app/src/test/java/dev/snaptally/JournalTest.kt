@@ -10,6 +10,33 @@ import org.junit.Test
 
 class JournalTest {
     @Test
+    fun pendingHandoffOnlyShowsTheMatchingHomeJobOnce() {
+        val a = Job("咖啡", "2026-03-01T08:00", home = true)
+        val b = Job("咖啡", "2026-03-01T08:01", home = true)
+        val other = Job("聊天", "2026-03-01T08:01")
+        val older = Job("早餐", "2026-02-27T08:00", home = true)
+        val queued = a.copy(error = "离线")
+        assertEquals(
+            listOf(HomeLine.Waiting(b, false), HomeLine.Waiting(queued, true)),
+            pendingLines(listOf(a, b), listOf(queued, other, older), "2026-03"),
+        )
+    }
+
+    @Test
+    fun deleteByMessageIdKeepsIdenticalTextAndLinkedBills() {
+        val bill = Bill(amount = 1200)
+        val keep = Msg("咖啡")
+        val remove = Msg("咖啡")
+        val card = Msg(ids = listOf(bill.id))
+        val before =
+            Book(chat = listOf(keep, remove, card), bills = listOf(bill), memories = listOf("喜欢拿铁"))
+        assertEquals(
+            before.copy(chat = listOf(keep)),
+            before.removeMessages(setOf(remove.id, card.id)),
+        )
+    }
+
+    @Test
     fun comparisonsFollowActualExpenses() {
         val month = java.time.YearMonth.of(2026, 2)
         val food = Bill(title = "午餐", date = "2026-02-02", cat = "餐饮食品/日常餐食", amount = 2000)

@@ -379,14 +379,14 @@ fun Cat(size: Int = 106) {
 }
 
 @Composable
-fun Avatar() {
-    if (book.avatar == "猫") Cat(38)
+fun Avatar(compact: Boolean = false) {
+    if (book.avatar == "猫") Cat(if (compact) 22 else 38)
     else
         Box(
-            Modifier.size(40.dp).background(p.tile, CircleShape),
+            Modifier.size(if (compact) 22.dp else 40.dp).background(p.tile, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Label(book.avatar.take(2), 16)
+            Label(book.avatar.take(2), if (compact) 11 else 16)
         }
 }
 
@@ -475,10 +475,18 @@ fun Hero(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun BillRow(b: Bill, edit: (Bill) -> Unit) {
+fun BillRow(b: Bill, onLongClick: (() -> Unit)? = null, edit: ((Bill) -> Unit)?) {
     Row(
-        Modifier.fillMaxWidth().clip(round).clickable { edit(b) }.padding(vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .clip(round)
+            .then(
+                if (edit == null) Modifier
+                else if (onLongClick == null) Modifier.clickable { edit(b) }
+                else Modifier.combinedClickable(onLongClick = onLongClick, onClick = { edit(b) })
+            )
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
@@ -569,7 +577,13 @@ fun Main() {
                 .filter { it.date.startsWith(month.toString()) }
                 .sortedByDescending { it.date + it.time }
         }
-    var lastMessage by remember { mutableStateOf(b.chat.lastOrNull()?.id) }
+    val submitting by s.submitting.collectAsState()
+    val pending =
+        remember(submitting, b.jobs, month) { pendingLines(submitting, b.jobs, month.toString()) }
+    var result by remember { mutableStateOf<EntryResult?>(null) }
+    val fresh = remember { mutableStateMapOf<String, Boolean>() }
+    var selection by remember { mutableStateOf<Set<String>?>(null) }
+    var hasReply by remember { mutableStateOf(false) }
     var receipt by remember { mutableStateOf("") }
     var recent by remember { mutableStateOf<Bill?>(null) }
     val scope = rememberCoroutineScope()
@@ -608,6 +622,9 @@ fun Main() {
     LaunchedEffect(page, month, search, list.isScrollInProgress) { actions.opened = null }
     fun open(i: Int) {
         settingsStart = ""
+        selection = null
+        receipt = ""
+        result = null
         page = i
         search = ""
         quote = ""
@@ -627,32 +644,50 @@ fun Main() {
             s.error.value = ""
         }
     }
-    LaunchedEffect(b.chat.lastOrNull()?.id) {
-        val m = b.chat.lastOrNull() ?: return@LaunchedEffect
-        if (m.id != lastMessage) {
-            val prior = lastMessage
-            lastMessage = m.id
-            if (m.text.isNotBlank() && page == 0) open(1)
-            if (m.text.isBlank() && page == 0) {
-                val row = b.bills.find { it.id == m.ids.firstOrNull() } ?: return@LaunchedEffect
-                month = YearMonth.parse(row.date.take(7))
-                val count =
-                    b.chat.asReversed().takeWhile { it.text.isBlank() && it.id != prior }.size
-                recent = row.takeIf { count == 1 }
-                receipt =
-                    when {
-                        row.amount == 0L -> "金额等你补上"
-                        count > 1 -> "已拆成 " + count + " 笔明细"
-                        else ->
-                            b.receipt
-                                .replace("{项目}", row.title.take(12))
-                                .replace("{金额}", symbol(row.currency) + row.amount.money())
-                    }
-                list.scrollToItem(0)
-                delay(3900)
-                receipt = ""
+    LaunchedEffect(s) {
+        s.completed.collect { entry ->
+            if (page != 0) return@collect
+            val rows = entry.rows
+            val first = rows.firstOrNull()
+            if (first != null) {
+                month = YearMonth.parse(first.date.take(7))
+                search = ""
+                rows.forEach { fresh[it.id] = true }
+                launch {
+                    delay(2100)
+                    rows.forEach { fresh.remove(it.id) }
+                }
             }
+            result = entry
+            recent = rows.singleOrNull()
+            hasReply = entry.reply.isNotBlank()
+            receipt =
+                when {
+                    hasReply -> entry.reply
+                    first == null -> ""
+                    rows.size > 1 -> "已拆成 " + rows.size + " 笔明细"
+                    first.amount == 0L -> "金额等你补上"
+                    else ->
+                        s.book.receipt
+                            .replace("{项目}", first.title.take(12))
+                            .replace("{金额}", symbol(first.currency) + first.amount.money())
+                }
         }
+    }
+    LaunchedEffect(result) {
+        val entry = result ?: return@LaunchedEffect
+        val row = entry.rows.firstOrNull()
+        if (row != null) {
+            // Older, explicitly dated transactions may be below several day sections.
+            val preceding = lines.takeWhile { it.id != row.id }
+            val offset =
+                if (preceding.isEmpty()) 0
+                else 1 + preceding.size + preceding.distinctBy { it.date }.size
+            list.scrollToItem(offset)
+        }
+        delay(if (entry.reply.isNotBlank()) 5200L else 3900L)
+        receipt = ""
+        recent = null
     }
     BackHandler(page != 0) { open(0) }
     val tabs = listOf("账单", "聊天", "统计", "设置")
@@ -662,8 +697,8 @@ fun Main() {
             snackbarHost = { SnackbarHost(snack) { Snackbar(it, shape = round) } },
             bottomBar = {
                 Column(Modifier.background(p.paper).navigationBarsPadding()) {
-                    if (page <= 1) {
-                        if (quoting > 0)
+                    if (page <= 1 && selection == null) {
+                        if (quoting > 0 && page == 1)
                             Row(Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
                                 Hint("正在获取参考汇率…")
                             }
@@ -681,42 +716,31 @@ fun Main() {
                                 )
                                 IconButton({ quote = "" }) { Icon(Icons.Default.Close, "取消引用") }
                             }
-                        if (page == 0 && receipt != "")
-                            Row(
-                                Modifier.padding(horizontal = 19.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Avatar()
-                                Label(receipt, 14, p.accent, mod = Modifier.weight(1f))
-                                if (recent != null)
-                                    TextButton({
-                                        recent?.let { row -> s.edit { it.drop(setOf(row.id)) } }
+                        if (page == 0 && receipt.isNotBlank()) {
+                            val row = recent
+                            EntryNotice(
+                                receipt,
+                                hasReply,
+                                { open(1) },
+                                if (row != null && b.bills.any { it.id == row.id })
+                                    ({
+                                        s.edit { it.drop(setOf(row.id)) }
                                         receipt = ""
-                                    }) {
-                                        Text("撤销此笔")
-                                    }
-                            }
-                        b.suggestion?.let { idea -> SuggestionCard(idea) }
-                        if (b.jobs.isNotEmpty()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val j = b.jobs.first()
-                                Label(
-                                    if (busy != "") "正在理解…"
-                                    else "待识别 " + b.jobs.size + " · " + j.error,
-                                    13,
-                                    p.sub,
-                                    mod = Modifier.weight(1f),
-                                    lines = 2,
-                                )
-                                TextButton({ open(1) }) { Text("查看") }
-                            }
+                                    })
+                                else null,
+                            )
                         }
+                        b.suggestion?.let { idea -> SuggestionCard(idea) }
                         fun submit() {
                             if (input.isBlank()) return
-                            s.send(input, quote)
+                            if (page == 0) {
+                                receipt = ""
+                                result = null
+                                search = ""
+                                month = YearMonth.now()
+                                scope.launch { list.scrollToItem(0) }
+                            }
+                            s.send(input, quote, home = page == 0)
                             quote = ""
                             input = ""
                             keyboard?.hide()
@@ -735,6 +759,7 @@ fun Main() {
                                 input,
                                 { input = it.take(2500) },
                                 Modifier.weight(1f)
+                                    .testTag("entryInput")
                                     .focusRequester(focus)
                                     .padding(horizontal = 5.dp),
                                 textStyle = TextStyle(color = p.ink, fontSize = 16.sp),
@@ -853,7 +878,12 @@ fun Main() {
                                     Field(search.trimStart(), "搜索所有月份") {
                                         search = it.ifEmpty { " " }
                                     }
-                                if (search == "" && b.models.isEmpty() && b.bills.isNotEmpty()) {
+                                if (
+                                    search == "" &&
+                                        pending.isEmpty() &&
+                                        b.models.isEmpty() &&
+                                        b.bills.isNotEmpty()
+                                ) {
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(round)
@@ -880,6 +910,7 @@ fun Main() {
                                 }
                                 if (
                                     lines.isEmpty() &&
+                                        pending.isEmpty() &&
                                         search == "" &&
                                         !(b.models.isEmpty() && b.bills.isNotEmpty())
                                 ) {
@@ -929,10 +960,18 @@ fun Main() {
                                             }
                                             .sortedByDescending { it.date + it.time }
                                 }
-                            visible
+                            val entries =
+                                (if (search == "") pending else emptyList()) +
+                                    visible.map { HomeLine.Saved(it) }
+                            entries
                                 .groupBy { it.date }
                                 .forEach { (day, group) ->
-                                    item(key = day) { DayHeader(day, group) }
+                                    item(key = day) {
+                                        DayHeader(
+                                            day,
+                                            group.mapNotNull { (it as? HomeLine.Saved)?.bill },
+                                        )
+                                    }
                                     itemsIndexed(group, key = { _, row -> row.id }) { index, row ->
                                         val last = index == group.lastIndex
                                         Column(
@@ -944,9 +983,20 @@ fun Main() {
                                                     )
                                                 )
                                                 .background(p.card)
-                                                .padding(horizontal = 13.dp)
                                         ) {
-                                            LedgerLine(row) { edit = it }
+                                            EntryFrame(
+                                                row.id,
+                                                row is HomeLine.Waiting || fresh[row.id] == true,
+                                            ) {
+                                                Box(Modifier.padding(horizontal = 13.dp)) {
+                                                    when (row) {
+                                                        is HomeLine.Saved ->
+                                                            LedgerLine(row.bill) { edit = it }
+                                                        is HomeLine.Waiting ->
+                                                            PendingEntry(row, busy == row.id)
+                                                    }
+                                                }
+                                            }
                                             if (!last)
                                                 HorizontalDivider(
                                                     Modifier.padding(start = 54.dp),
@@ -958,6 +1008,14 @@ fun Main() {
                         }
                     1 ->
                         Chat(
+                            selection,
+                            {
+                                selection = it
+                                if (it != null) {
+                                    keyboard?.hide()
+                                    quote = ""
+                                }
+                            },
                             search,
                             { search = it },
                             {

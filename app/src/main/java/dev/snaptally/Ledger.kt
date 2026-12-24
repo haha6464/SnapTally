@@ -85,6 +85,7 @@ data class Job(
     val id: String = uid(),
     val topic: String = "",
     val error: String = "",
+    val home: Boolean = false,
     val currency: String = "CNY",
     val autoConvert: Boolean = false,
 )
@@ -144,6 +145,8 @@ data class Book(
     val currency: String = "CNY",
     val autoConvert: Boolean = false,
 ) {
+    fun removeMessages(ids: Set<String>) = copy(chat = chat.filterNot { it.id in ids })
+
     fun active() = cats.filterNot { it in off }
 
     fun updateBills(list: List<Bill>, affected: List<Bill> = bills + list): Book {

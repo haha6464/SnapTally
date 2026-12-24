@@ -7,8 +7,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.runner.RunWith
@@ -18,12 +20,30 @@ class JournalUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private lateinit var fixture: Store
     private var entry by mutableIntStateOf(1)
+    private val gate = CompletableDeferred<Unit>()
     private val filename = "ui-" + uid() + ".db"
 
     @Before
     fun start() {
         val ctx = ui.activity.applicationContext
-        fixture = Store(ctx, filename)
+        fixture =
+            Store(ctx, filename) { request ->
+                if (request.text.startsWith("帮我记一下")) {
+                    gate.await()
+                    val bill =
+                        Bill(
+                            title = "测试花束",
+                            cat = "日用购物/其他",
+                            amount = 3600,
+                            originalInput = request.text,
+                        )
+                    val apply: (Book) -> Book = { b ->
+                        b.save(bill)
+                            .copy(chat = b.chat + Msg(ids = listOf(bill.id)) + Msg("这束花记好啦。"))
+                    }
+                    apply
+                } else resolve(request)
+            }
         runBlocking {
             fixture.ready.await()
             fixture.change {
@@ -65,6 +85,114 @@ class JournalUiTest {
         fixture.close()
         ctx.deleteDatabase(filename)
         ctx.deleteSharedPreferences(filename)
+    }
+
+    @Test
+    fun modelEntryStaysInLedger() {
+        val text = "帮我记一下出门时花了三十六买花"
+        ui.onNodeWithTag("entryInput").performTextInput(text)
+        ui.onNodeWithTag("entryInput").performImeAction()
+        ui.waitUntil(6000) { fixture.busy.value.isNotEmpty() }
+        ui.onNodeWithText("模型思考中").assertIsDisplayed()
+        ui.onNodeWithTag("thinkingStrokes").assertIsDisplayed()
+        ui.onNodeWithText("¥ 50.00").assertIsDisplayed()
+        Assert.assertEquals(2, fixture.book.bills.size)
+        gate.complete(Unit)
+        ui.waitUntil(3500) { fixture.book.jobs.isEmpty() }
+        Assert.assertTrue(
+            ui.onNodeWithTag("entryNotice").fetchSemanticsNode().boundsInRoot.height <=
+                with(ui.density) { 34.dp.toPx() }
+        )
+        ui.onNodeWithText("这束花记好啦。").assertIsDisplayed()
+        ui.onNodeWithText("模型思考中").assertDoesNotExist()
+        ui.onNodeWithText("−36.00").assertIsDisplayed()
+        ui.onNodeWithText("¥ 86.00").assertIsDisplayed()
+        ui.onNodeWithText("SnapTally").assertIsDisplayed()
+        ui.onNodeWithText("这束花记好啦。").performClick()
+        ui.onNodeWithText("和米粒聊天").assertIsDisplayed()
+        ui.onNodeWithText("这束花记好啦。").assertIsDisplayed()
+    }
+
+    @Test
+    fun localSplitAppearsAndQueriesDoNotAddPhantomRows() {
+        ui.onNodeWithTag("entryInput").performTextInput("午饭18，打车23")
+        ui.onNodeWithContentDescription("发送").performClick()
+        ui.waitUntil(3000) { fixture.book.bills.size == 4 }
+        ui.onNodeWithText("已拆成 2 笔明细").assertIsDisplayed()
+        ui.onNodeWithText("¥ 91.00").assertIsDisplayed()
+        ui.onNodeWithTag("thinkingStrokes").assertDoesNotExist()
+        ui.onNodeWithTag("entryInput").performTextInput("今天花了多少？")
+        ui.onNodeWithContentDescription("发送").performClick()
+        ui.waitUntil(3000) { fixture.book.chat.last().text.contains("91.00") }
+        ui.onNodeWithText("SnapTally").assertIsDisplayed()
+        ui.onNodeWithTag("pendingEntry").assertDoesNotExist()
+        Assert.assertEquals(4, fixture.book.bills.size)
+    }
+
+    @Test
+    fun failedEntryCanCancelWithoutChangingTotals() {
+        ui.onNodeWithTag("entryInput").performTextInput("这里有一笔需要帮忙核对")
+        ui.onNodeWithContentDescription("发送").performClick()
+        ui.waitUntil(4000) { fixture.book.jobs.firstOrNull()?.error?.isNotBlank() == true }
+        ui.onNodeWithText("待识别").assertIsDisplayed()
+        ui.onNodeWithText("取消处理").performClick()
+        ui.waitUntil(3000) { fixture.book.jobs.isEmpty() }
+        ui.onNodeWithTag("pendingEntry").assertDoesNotExist()
+        ui.onNodeWithText("¥ 50.00").assertIsDisplayed()
+    }
+
+    @Test
+    fun deleteSelectedChatWithoutDeletingLedger() {
+        val messages =
+            listOf(
+                Msg("留下这条"),
+                Msg("花束备注", true),
+                Msg(ids = listOf(fixture.book.bills.first().id)),
+                Msg("花束回复"),
+            )
+        runBlocking { fixture.change { it.copy(chat = messages, memories = listOf("早起")) } }
+        ui.onNodeWithText("聊天").performClick()
+        ui.onNodeWithText("花束回复").performTouchInput { longClick() }
+        ui.onNodeWithText("已选 1 条").assertIsDisplayed()
+        ui.onNodeWithText(" | 测试午饭", substring = true).performClick()
+        ui.onNodeWithText("已选 2 条").assertIsDisplayed()
+        ui.onNodeWithContentDescription("删除所选消息").performClick()
+        ui.onNodeWithText("取消").performClick()
+        Assert.assertEquals(messages, fixture.book.chat)
+        ui.onNodeWithContentDescription("删除所选消息").performClick()
+        ui.onNodeWithText("确认删除").performClick()
+        ui.waitUntil(3000) { fixture.book.chat.size == 2 }
+        Assert.assertEquals(messages.take(2), fixture.book.chat)
+        Assert.assertEquals(listOf("早起"), fixture.book.memories)
+        Assert.assertEquals(2, fixture.book.bills.size)
+        ui.onNodeWithText("多选").performClick()
+        ui.onNodeWithText("全选").performClick()
+        ui.onNodeWithText("已选 2 条").assertIsDisplayed()
+        ui.onNodeWithContentDescription("退出多选").performClick()
+        ui.onNodeWithContentDescription("搜索对话").performClick()
+        ui.onNode(hasSetTextAction() and hasText("搜索记录")).performTextInput("花束")
+        ui.onNodeWithText("多选").performClick()
+        ui.onNodeWithText("全选结果").performClick()
+        ui.onNodeWithContentDescription("删除所选消息").performClick()
+        ui.onNodeWithText("确认删除").performClick()
+        ui.waitUntil(3000) { fixture.book.chat.size == 1 }
+        Assert.assertEquals("留下这条", fixture.book.chat.single().text)
+    }
+
+    @Test
+    fun localEntryWhileWaitingForModel() {
+        fixture.send("帮我记一下买花", home = true)
+        ui.waitUntil(6000) { fixture.busy.value.isNotEmpty() }
+        runBlocking { fixture.send("打车23", home = true).join() }
+        ui.onNodeWithText("模型思考中").assertIsDisplayed()
+        ui.onNodeWithText("−23.00").assertIsDisplayed()
+        ui.onNodeWithText("¥ 73.00").assertIsDisplayed()
+        gate.complete(Unit)
+        ui.waitUntil(4000) { fixture.book.jobs.isEmpty() }
+        ui.onNodeWithText("¥ 109.00").assertIsDisplayed()
+        ui.onNodeWithText("−36.00").assertIsDisplayed()
+        ui.onNodeWithText("SnapTally").assertIsDisplayed()
+        Assert.assertEquals(4, fixture.book.bills.size)
     }
 
     @Test

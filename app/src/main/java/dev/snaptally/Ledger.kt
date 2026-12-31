@@ -77,6 +77,7 @@ data class Msg(
     val ids: List<String> = emptyList(),
     val topic: String = "",
     val id: String = uid(),
+    val ledgerScope: String? = null,
 )
 
 data class Job(

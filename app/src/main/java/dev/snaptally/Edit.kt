@@ -202,6 +202,8 @@ fun Chat(
 ) {
     val b = book
     val s = store
+    val activeJob by s.busy.collectAsState()
+    val progress by s.toolProgress.collectAsState()
     var menu by remember { mutableStateOf<Msg?>(null) }
     var confirm by remember { mutableStateOf(false) }
     val picking = selected != null
@@ -282,7 +284,10 @@ fun Chat(
                 items(b.jobs, key = { it.id }) { j ->
                     Panel {
                         Label(j.text, lines = 4)
-                        Hint(j.error.ifEmpty { "正在识别…" })
+                        Hint(
+                            if (j.id == activeJob) progress.ifEmpty { "米粒在想…" }
+                            else j.error.ifEmpty { "等待处理…" }
+                        )
                         FlowRowX {
                             Chip("重试") { s.runTask { s.drain(j.id) } }
                             Chip("取消处理") {
@@ -357,7 +362,16 @@ fun Chat(
                                     )
                                     .padding(12.dp)
                             ) {
-                                if (m.text.isNotBlank()) Label(m.text, 15)
+                                if (m.text.isNotBlank()) {
+                                    if (m.self) Label(m.text, 15)
+                                    else
+                                        Text(
+                                            styledReview(m.text, p, emphasizeLead = false),
+                                            color = p.ink,
+                                            fontSize = 15.sp,
+                                            lineHeight = 21.sp,
+                                        )
+                                }
                                 m.ids.forEach { id ->
                                     val row = idx[id]
                                     if (row == null) Hint("明细已删除")

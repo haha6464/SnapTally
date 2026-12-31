@@ -132,27 +132,28 @@ private fun ReviewSketch() {
 private val markers =
     Regex("""\*\*|(?:[+−-]?\s?(?:¥|￥|HK\$|US\$|€|£|\$)?\d[\d,]*(?:\.\d+)?(?:%|％|元|笔|倍|万|天)?)""")
 
-fun styledReview(raw: String, skin: Skin): AnnotatedString = buildAnnotatedString {
-    val body = raw.trim().replace(Regex("""(?m)^#{1,6}\s*"""), "")
-    var bold = false
-    var at = 0
-    for (m in markers.findAll(body)) {
-        append(body.substring(at, m.range.first))
-        if (m.value == "**") {
-            if (bold) pop()
-            else pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = skin.green))
-            bold = !bold
-        } else
-            withStyle(SpanStyle(color = skin.accent, fontWeight = FontWeight.Bold)) {
-                append(m.value)
-            }
-        at = m.range.last + 1
+fun styledReview(raw: String, skin: Skin, emphasizeLead: Boolean = true): AnnotatedString =
+    buildAnnotatedString {
+        val body = raw.trim().replace(Regex("""(?m)^#{1,6}\s*"""), "")
+        var bold = false
+        var at = 0
+        for (m in markers.findAll(body)) {
+            append(body.substring(at, m.range.first))
+            if (m.value == "**") {
+                if (bold) pop()
+                else pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = skin.green))
+                bold = !bold
+            } else
+                withStyle(SpanStyle(color = skin.accent, fontWeight = FontWeight.Bold)) {
+                    append(m.value)
+                }
+            at = m.range.last + 1
+        }
+        append(body.substring(at))
+        val lead = body.replace("**", "").indexOfFirst { it in "。！\n" }
+        if (emphasizeLead && lead in 0..120)
+            addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 17.sp), 0, lead + 1)
     }
-    append(body.substring(at))
-    val lead = body.replace("**", "").indexOfFirst { it in "。！\n" }
-    if (lead in 0..120)
-        addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 17.sp), 0, lead + 1)
-}
 
 @Composable
 fun ReviewPreview(r: Report, open: () -> Unit) {

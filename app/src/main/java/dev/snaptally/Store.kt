@@ -66,6 +66,7 @@ class Store(
 ) {
     val submitting = MutableStateFlow<List<Job>>(emptyList())
     val completed = MutableSharedFlow<EntryResult>()
+    val toolProgress = MutableStateFlow("")
     val data = MutableStateFlow<Book?>(null)
     val book
         get() = data.value!!
@@ -187,6 +188,9 @@ class Store(
     }
 
     fun configured(m: Model) = vault.contains(m.id)
+
+    fun hasAnswerModel(b: Book = book) =
+        listOfNotNull(b.model("问答"), b.model("问答", true)).any(::configured)
 
     fun forgetModelKey(id: String) {
         check(vault.edit().remove(id).commit()) { "密钥清理失败，请重试" }
@@ -367,7 +371,7 @@ class Store(
             }
             return
         }
-        val q = answerLocal(book, raw)
+        val q = if (job.home || !hasAnswerModel()) answerLocal(book, raw) else null
         if (q != null && quote.isBlank()) {
             finishEntry(job) { it.copy(chat = it.chat + Msg(raw, true, topic = it.topic) + q) }
             return
@@ -409,6 +413,7 @@ class Store(
                         else result(b).copy(jobs = b.jobs.filterNot { it.id == j.id })
                     }
                 } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     val msg =
                         if (e is IllegalStateException || e is IllegalArgumentException)
                             e.message?.take(75)
@@ -422,6 +427,7 @@ class Store(
                         )
                     }
                 } finally {
+                    toolProgress.value = ""
                     busy.value = ""
                 }
             }

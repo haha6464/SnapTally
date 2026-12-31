@@ -3,6 +3,7 @@ package dev.snaptally
 import java.net.URL
 import java.time.*
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,7 +48,57 @@ suspend fun Store.ask(
     input: String,
     structured: Boolean = true,
     only: Model? = null,
-): String {
+): String =
+    completion(task, only, { m -> textPayload(m, instruction, input, structured) }) { _, message ->
+        val text = message.getString("content").trim()
+        if (structured) JSONObject(text)
+        check(text.isNotBlank()) { "模型未返回内容" }
+        text
+    }
+
+private fun textPayload(
+    m: Model,
+    instruction: String,
+    input: String,
+    structured: Boolean,
+): JSONObject {
+    val messages =
+        JSONArray()
+            .put(JSONObject().put("role", "system").put("content", instruction))
+            .put(JSONObject().put("role", "user").put("content", input))
+    return JSONObject().put("model", m.model).put("messages", messages).put("stream", false).apply {
+        if (structured) put("response_format", JSONObject().put("type", "json_object"))
+        if (m.model.startsWith("deepseek-")) put("thinking", JSONObject().put("type", "disabled"))
+    }
+}
+
+private fun Model.nativeTools() =
+    model.startsWith("deepseek-") && URL(url).host.equals("api.deepseek.com", ignoreCase = true)
+
+private suspend fun Store.askLedger(instruction: String, input: String): JSONObject =
+    completion(
+        "问答",
+        null,
+        { m ->
+            if (m.nativeTools()) nativeAgentPayload(m.model, input)
+            else textPayload(m, instruction, input, true)
+        },
+    ) { m, message ->
+        if (m.nativeTools()) nativeAgentAction(message)
+        else
+            JSONObject(message.getString("content")).also {
+                check(it.optString("action") in listOf("reply", "tool", "record")) {
+                    "模型返回的查询指令无法识别"
+                }
+            }
+    }
+
+private suspend fun <T> Store.completion(
+    task: String,
+    only: Model?,
+    payload: (Model) -> JSONObject,
+    parse: (Model, JSONObject) -> T,
+): T {
     var reason = "请在设置中配置模型和密钥"
     val options =
         if (only != null) listOf(only)
@@ -58,15 +109,7 @@ suspend fun Store.ask(
             if (token.isBlank()) continue
             val url = m.url.trimEnd('/').removeSuffix("/chat/completions") + "/chat/completions"
             val con = URL(url).openConnection() as HttpsURLConnection
-            val messages =
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", instruction))
-                    .put(JSONObject().put("role", "user").put("content", input))
-            val payload =
-                JSONObject().put("model", m.model).put("messages", messages).put("stream", false)
-            if (structured) payload.put("response_format", JSONObject().put("type", "json_object"))
-            if (m.model.startsWith("deepseek-"))
-                payload.put("thinking", JSONObject().put("type", "disabled"))
+            val body = payload(m).toString().toByteArray()
             try {
                 con.instanceFollowRedirects = false
                 con.connectTimeout = 15000
@@ -75,17 +118,12 @@ suspend fun Store.ask(
                 con.doOutput = true
                 con.setRequestProperty("Authorization", "Bearer " + token)
                 con.setRequestProperty("Content-Type", "application/json")
-                con.outputStream.use { it.write(payload.toString().toByteArray()) }
+                con.outputStream.use { it.write(body) }
                 check(con.responseCode == 200) { "接口响应 " + con.responseCode }
                 val response =
                     JSONObject(con.inputStream.use { String(it.bounded(2000000), Charsets.UTF_8) })
-                val text =
-                    response
-                        .getJSONArray("choices")
-                        .getJSONObject(0)
-                        .getJSONObject("message")
-                        .getString("content")
-                        .trim()
+                val message =
+                    response.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
                 val usage = response.optJSONObject("usage")?.optLong("total_tokens") ?: 0L
                 change { b ->
                     b.copy(
@@ -97,13 +135,12 @@ suspend fun Store.ask(
                             }
                     )
                 }
-                if (structured) JSONObject(text)
-                check(text.isNotBlank())
-                return text
+                return parse(m, message)
             } finally {
                 con.disconnect()
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             reason = if (e is IllegalStateException) e.message.orEmpty() else "模型连接失败或返回格式不正确"
         }
     }
@@ -277,6 +314,16 @@ suspend fun Store.categorize(
 
 suspend fun Store.resolve(j: Job): (Book) -> Book {
     val b = book.copy(currency = j.currency)
+    val question = readQuestion.containsMatchIn(j.text) || j.text.startsWith("引用「")
+    suspend fun agent(allowRecord: Boolean) =
+        ledgerAgent(b, j, allowRecord, { toolProgress.value = it }) { prompt, input ->
+            askLedger(prompt, input)
+        }
+    if (question || (!j.home && hasAnswerModel(b))) {
+        agent(allowRecord = !question)?.let { answer ->
+            return { answer.update(it, j) }
+        }
+    }
     val today = LocalDateTime.parse(j.at).toLocalDate()
     val input = "当前时间 " + j.at + "\n旧上下文（严禁重复记账）" + context(b, j) + "\n仅处理新输入：" + j.text
     val same = b.model("记账") == b.model("分类")
@@ -289,24 +336,12 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
                 categoryPrompt + "分类候选 " + b.active() + (if (gaps != null) ideaPrompt else "")
             else "") +
             persona(b, j.text)
-    val obj =
-        JSONObject(
-            ask(
-                if (j.text.contains(Regex("[？?]|多少|记得|聊聊|你好|分析|为什么"))) "问答" else "记账",
-                prompt,
-                input,
-            )
-        )
+    val obj = JSONObject(ask("记账", prompt, input))
     val intent = obj.getString("intent")
     var rows = mutableListOf<Bill>()
     var reply = obj.optString("reply")
-    var refs = listOf<String>()
     if (intent == "record") {
-        check(
-            !j.text.startsWith("引用「") && !Regex("预算|假设|如果|打算|[？?]|例如|别记").containsMatchIn(j.text)
-        ) {
-            "请确认是否需要记账"
-        }
+        check(!question && !Regex("预算|假设|如果|打算|例如|别记").containsMatchIn(j.text)) { "请确认是否需要记账" }
         val arr = obj.getJSONArray("rows")
         require(arr.length() in 1..40) { "请拆成几次输入" }
         val t = Totals(b.bills)
@@ -356,33 +391,8 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
         rows = priceRows(rows, j).toMutableList()
         if (rows.any { it.amount == 0L }) reply = "有金额待补充，已留在账单里。"
     } else if (intent == "query") {
-        val from =
-            runCatching { LocalDate.parse(obj.optString("from")) }
-                .getOrDefault(today.withDayOfMonth(1))
-        val to = runCatching { LocalDate.parse(obj.optString("to")) }.getOrDefault(today)
-        val filter = obj.optString("filter").trim()
-        val list =
-            b.currentBills.filter { it.amount > 0 && it.date in from.toString()..to.toString() }
-        val selected = list.filter { norm(it.cat + it.tags + it.title).contains(norm(filter)) }
-        val t = Totals(b.bills)
-        val top = selected.sortedByDescending { t.cost(it) }.take(35)
-        refs = top.take(3).map { it.id }
-        reply =
-            ask(
-                "问答",
-                "按提供的本地计算结果用中文回答，明细仅为样本。不得臆测或声称已修改数据。" + persona(b, j.text),
-                input +
-                    summary(b, from, to) +
-                    " 匹配词 " +
-                    filter +
-                    " 支出 " +
-                    t.spent(selected).money() +
-                    " 匹配收入 " +
-                    t.earned(selected).money() +
-                    " 相关明细 " +
-                    gson.toJson(top.map { it.detail() }).take(7500),
-                false,
-            )
+        val answer = checkNotNull(agent(allowRecord = false))
+        return { answer.update(it, j) }
     } else check(intent == "chat" && reply.isNotBlank()) { "模型意图不明确" }
     return { cur ->
         var next = cur
@@ -403,8 +413,7 @@ suspend fun Store.resolve(j: Job): (Book) -> Book {
             chat =
                 next.chat +
                     msgs +
-                    if (reply.isNotBlank()) listOf(Msg(reply, ids = refs, topic = j.topic))
-                    else emptyList(),
+                    if (reply.isNotBlank()) listOf(Msg(reply, topic = j.topic)) else emptyList(),
             memories =
                 if (save) (next.memories - obj.optString("replace") + memory).distinct()
                 else next.memories,
